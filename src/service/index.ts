@@ -1,11 +1,15 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { paths } from '../config.ts'
+import { pidAlive, readLock } from './lock.ts'
 
 export interface ServiceSpec {
 	/** full argv: executable first */
 	argv: string[]
 	dataDir: string
+	/** PATH to give the service (so `codex` etc. are found at boot). Defaults to the installer's PATH. */
+	path?: string
 }
 
 const UNIT_NAME = 'wa-mcp.service'
@@ -14,7 +18,8 @@ const TASK_NAME = 'wa-mcp'
 
 // ---------- pure generators ----------
 export function systemdQuote(s: string): string {
-	return /^[\w@%+=:,./-]+$/.test(s) ? s : `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`
+	const esc = s.replace(/%/g, '%%') // '%' starts a systemd specifier everywhere
+	return /^[\w@%+=:,./-]+$/.test(esc) ? esc : `"${esc.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
 export function systemdUnit(spec: ServiceSpec): string {
@@ -28,7 +33,7 @@ Type=simple
 ExecStart=${spec.argv.map(systemdQuote).join(' ')}
 Restart=on-failure
 RestartSec=5
-Environment=WA_MCP_DATA_DIR=${systemdQuote(spec.dataDir)}
+Environment=${systemdQuote(`WA_MCP_DATA_DIR=${spec.dataDir}`)}${spec.path ? `\nEnvironment=${systemdQuote(`PATH=${spec.path}`)}` : ''}
 
 [Install]
 WantedBy=default.target
@@ -47,6 +52,10 @@ export function launchdPlist(spec: ServiceSpec, logPath: string): string {
   <array>
 ${spec.argv.map(a => `    <string>${xml(a)}</string>`).join('\n')}
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>WA_MCP_DATA_DIR</key><string>${xml(spec.dataDir)}</string>${spec.path ? `\n    <key>PATH</key><string>${xml(spec.path)}</string>` : ''}
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardErrorPath</key><string>${xml(logPath)}</string>
@@ -54,6 +63,26 @@ ${spec.argv.map(a => `    <string>${xml(a)}</string>`).join('\n')}
 </dict>
 </plist>
 `
+}
+
+/**
+ * Windows autostart: a VBScript in the user's Startup folder that launches the server hidden (no console window,
+ * no admin rights needed — unlike Task Scheduler logon triggers). Output is appended to <dataDir>\\wa-mcp.log.
+ */
+export function windowsStartupVbs(spec: ServiceSpec, logPath: string): string {
+	const q = (a: string) => `"${a}"`
+	// cmd /c ""exe" args >> "log" 2>&1"  — cmd strips the outer quotes
+	const inner = `${spec.argv.map(q).join(' ')} >> ${q(logPath)} 2>&1`
+	const cmd = `cmd /c "${inner}"`
+	const vbsLiteral = `"${cmd.replace(/"/g, '""')}"`
+	return [
+		"' wa-mcp autostart (created by 'wa-mcp service install'; remove with 'wa-mcp service uninstall')",
+		'Set sh = CreateObject("WScript.Shell")',
+		...(spec.path ? [`sh.Environment("PROCESS")("PATH") = "${spec.path.replace(/"/g, '""')}"`] : []),
+		`sh.Environment("PROCESS")("WA_MCP_DATA_DIR") = "${spec.dataDir.replace(/"/g, '""')}"`,
+		`sh.Run ${vbsLiteral}, 0, False`,
+		''
+	].join('\r\n')
 }
 
 /** Value for schtasks /TR: the whole command line as ONE string. */
@@ -82,6 +111,8 @@ async function run(cmd: string[]): Promise<{ code: number; out: string }> {
 
 const unitPath = () => join(homedir(), '.config', 'systemd', 'user', UNIT_NAME)
 const plistPath = () => join(homedir(), 'Library', 'LaunchAgents', `${PLIST_LABEL}.plist`)
+const startupDir = () => join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+const vbsPath = () => join(startupDir(), 'wa-mcp.vbs')
 const uid = () => (process.getuid ? process.getuid() : 501)
 
 export async function serviceInstall(spec: ServiceSpec): Promise<string> {
@@ -107,12 +138,31 @@ export async function serviceInstall(spec: ServiceSpec): Promise<string> {
 		return `Installed ${p} and started it. Logs: ${log}`
 	}
 	if (process.platform === 'win32') {
-		const r = await run(['schtasks', ...schtasksCreateArgs(spec)])
-		if (r.code !== 0) throw new Error(`schtasks failed: ${r.out}`)
-		await run(['schtasks', '/Run', '/TN', TASK_NAME])
-		return `Registered scheduled task "${TASK_NAME}" (runs at logon) and started it.`
+		await run(['schtasks', '/Delete', '/TN', TASK_NAME, '/F']) // remove task from older versions, if any
+		const p = vbsPath()
+		const log = join(spec.dataDir, 'wa-mcp.log')
+		mkdirSync(dirname(p), { recursive: true })
+		mkdirSync(spec.dataDir, { recursive: true })
+		writeFileSync(p, windowsStartupVbs(spec, log))
+		await stopRunningDaemon(spec.dataDir)
+		const r = await run(['wscript.exe', '//B', '//Nologo', p])
+		if (r.code !== 0) throw new Error(`could not start ${p}: ${r.out}`)
+		return `Installed ${p} (starts hidden at logon) and started it. Logs: ${log}`
 	}
 	throw new Error(`Autostart is not supported on ${process.platform}`)
+}
+
+/** Stop a daemon that holds the lock for dataDir (Windows has no service manager to do it for us). */
+async function stopRunningDaemon(dataDir: string): Promise<boolean> {
+	const lock = readLock(dataDir)
+	if (!lock || lock.mode !== 'daemon' || !pidAlive(lock.pid) || lock.pid === process.pid) return false
+	try {
+		process.kill(lock.pid)
+	} catch {
+		return false
+	}
+	for (let i = 0; i < 50 && pidAlive(lock.pid); i++) await Bun.sleep(100)
+	return true
 }
 
 export async function serviceUninstall(): Promise<string> {
@@ -130,9 +180,12 @@ export async function serviceUninstall(): Promise<string> {
 		return 'Service removed.'
 	}
 	if (process.platform === 'win32') {
-		await run(['schtasks', '/End', '/TN', TASK_NAME])
-		const r = await run(['schtasks', '/Delete', '/TN', TASK_NAME, '/F'])
-		return r.code === 0 ? 'Scheduled task removed.' : `Nothing to remove (${r.out})`
+		const had = existsSync(vbsPath())
+		rmSync(vbsPath(), { force: true })
+		const task = await run(['schtasks', '/Delete', '/TN', TASK_NAME, '/F'])
+		const stopped = await stopRunningDaemon(paths().dataDir)
+		if (!had && task.code !== 0 && !stopped) return 'Nothing to remove.'
+		return `Autostart removed${stopped ? ' and the running server stopped' : ''}.`
 	}
 	throw new Error(`Autostart is not supported on ${process.platform}`)
 }
@@ -150,8 +203,10 @@ export async function serviceStatus(): Promise<string> {
 		return r.code === 0 ? `Installed and loaded (${plistPath()}).` : `Installed (${plistPath()}) but not loaded.`
 	}
 	if (process.platform === 'win32') {
-		const r = await run(['schtasks', '/Query', '/TN', TASK_NAME])
-		return r.code === 0 ? `Installed:\n${r.out}` : 'Not installed.'
+		if (!existsSync(vbsPath())) return 'Not installed.'
+		const lock = readLock(paths().dataDir)
+		const running = !!lock && lock.mode === 'daemon' && pidAlive(lock.pid)
+		return `Installed (${vbsPath()}). running: ${running ? `yes (pid ${lock!.pid})` : 'no'}`
 	}
 	return `Autostart is not supported on ${process.platform}`
 }
