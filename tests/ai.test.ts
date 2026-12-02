@@ -202,3 +202,71 @@ describe('my_tasks', () => {
 		setSetting('mention_keywords', [])
 	})
 })
+
+describe('interval schedules', () => {
+	test('parseDuration / formatDuration', () => {
+		expect(ai.parseDuration('15m')).toBe(900)
+		expect(ai.parseDuration('every 45 minutes')).toBe(2700)
+		expect(ai.parseDuration('1h30m')).toBe(5400)
+		expect(ai.parseDuration('2 hours')).toBe(7200)
+		expect(ai.parseDuration('1d')).toBe(86400)
+		expect(ai.parseDuration('1w')).toBe(604800)
+		expect(ai.parseDuration('10')).toBe(600)
+		expect(() => ai.parseDuration('soon')).toThrow()
+		expect(() => ai.parseDuration('5 parsecs')).toThrow()
+		expect(ai.formatDuration(5400)).toBe('1h30m')
+		expect(ai.formatDuration(900)).toBe('15m')
+	})
+
+	test('create: every vs cron validation, defaults', () => {
+		expect(() => ai.createSchedule({ name: 'x', chatJid: CHAT, type: 'summary' })).toThrow(/how often/)
+		expect(() => ai.createSchedule({ name: 'x', every: '15m', cron: '0 9 * * *', chatJid: CHAT, type: 'summary' })).toThrow(/not both/)
+		expect(() => ai.createSchedule({ name: 'x', every: '30s', chatJid: CHAT, type: 'summary' })).toThrow(/1 minute/)
+		expect(() => ai.createSchedule({ name: 'x', every: '1h', chatJid: ai.ALL_CHATS, type: 'summary' })).toThrow(/my_tasks/)
+		const s = ai.createSchedule({ name: 'q', every: '15m', chatJid: CHAT, type: 'action_items' })
+		expect(s.every_sec).toBe(900)
+		expect(s.cron).toBe('')
+		expect(s.since_last).toBe(1)
+		expect(s.range_hours).toBe(0.25)
+		const c = ai.createSchedule({ name: 'c', cron: '0 9 * * *', chatJid: CHAT, type: 'summary' })
+		expect(c.since_last).toBe(0)
+		expect(c.range_hours).toBe(24)
+	})
+
+	test('runs: since_last window, saved with schedule_id, skip when empty', async () => {
+		const now = Math.floor(Date.now() / 1000)
+		addMsgs(3, 10, now - 600) // 10 minutes ago
+		const prompts: string[] = []
+		ai.__setCodexRunnerForTests(async p => (prompts.push(p), { items: [] }))
+		const s = ai.createSchedule({ name: 'q', every: '15m', chatJid: CHAT, type: 'action_items' })
+		const r1: any = await ai.runScheduleNow('q')
+		expect(r1.message_count).toBe(3)
+		expect(ai.listAnalyses({ scheduleId: s.id })).toHaveLength(1)
+		expect(ai.listSchedules()[0]!.last_status).toStartWith('ok')
+		expect(enqueued.length + dispatched.length).toBe(1)
+		// nothing new since the previous run -> skipped, not saved, no event
+		const r2: any = await ai.runScheduleNow('q')
+		expect(r2.skipped).toBe(true)
+		expect(ai.listAnalyses({ scheduleId: s.id })).toHaveLength(1)
+		expect(ai.listSchedules()[0]!.last_status).toStartWith('skipped')
+		expect(enqueued.length + dispatched.length).toBe(1)
+	})
+
+	test('update: pause, change interval, scheduler next run', () => {
+		ai.createSchedule({ name: 'q', every: '15m', chatJid: CHAT, type: 'summary' })
+		ai.startScheduler()
+		const row = () => ai.listSchedules()[0]!
+		const n1 = ai.nextRun(row())!.getTime()
+		expect(n1).toBeGreaterThan(Date.now() + 14 * 60_000)
+		const u = ai.updateSchedule('q', { every: '2h' })
+		expect(u.every_sec).toBe(7200)
+		expect(ai.nextRun(row())!.getTime()).toBeGreaterThan(Date.now() + 119 * 60_000)
+		ai.updateSchedule('q', { enabled: false })
+		expect(ai.nextRun(row())).toBeNull()
+		ai.updateSchedule('q', { enabled: true, cron: '0 9 * * *' })
+		expect(row().every_sec).toBeNull()
+		expect(ai.nextRun(row())).toBeInstanceOf(Date)
+		expect(() => ai.updateSchedule('nope', { enabled: true })).toThrow(/not found/)
+		ai.stopScheduler()
+	})
+})

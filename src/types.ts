@@ -165,6 +165,7 @@ export interface AnalysisRow {
 	result: string // JSON
 	message_count: number
 	created_at: number
+	schedule_id: number | null
 }
 
 export interface ScheduleRow {
@@ -179,6 +180,11 @@ export interface ScheduleRow {
 	enabled: number
 	last_run_at: number | null
 	created_at: number
+	/** interval schedules: run every N seconds (cron is '') */
+	every_sec: number | null
+	since_last: number
+	skip_empty: number
+	last_status: string | null
 }
 
 // ---------- Human-readable views (what MCP tools / webhooks / AI see) ----------

@@ -248,7 +248,17 @@ wa-mcp runs analyses with the [Codex CLI](https://github.com/openai/codex) (`npm
 | `decisions`, `open_questions`, `topics`, `sentiment`, `per_person` | as named |
 | `custom` | anything you ask in `prompt` |
 
-`wa_find_my_tasks` sweeps several chats at once (default: the most active chats where you were mentioned, last 7 days) and returns one list of open items. Add `mention_keywords` (e.g. your nickname) so it recognises you. Schedules (`wa_schedule_create`) run any type on a cron and post the result to a webhook, e.g. "every morning at 9, my_tasks for the Work group".
+`wa_find_my_tasks` sweeps several chats at once (default: the most active chats where you were mentioned, last 7 days) and returns one list of open items. Add `mention_keywords` (e.g. your nickname) so it recognises you. **Scheduled analyses** run any type automatically, at **any interval** or at clock times:
+
+| You say | Schedule |
+|---|---|
+| "every 15 minutes, action items in Team group" | `every: "15m"`, analyses only messages since the previous run |
+| "every 2 hours, summary of Family" | `every: "2h"` |
+| "every 45 min, custom: any complaints from customers?" in Support | `every: "45m"`, `type: "custom"`, `prompt: ...` |
+| "weekdays at 9:00, my_tasks across all chats for the last day" | `cron: "0 9 * * 1-5"`, `range: "24h"`, no chat |
+| "Sundays 20:00, weekly topics in Office" | `cron: "0 20 * * 0"`, `range: "7d"` |
+
+Every run is **saved in SQLite** (`wa_list_analyses` with `schedule: "<name>"`, `wa_get_analysis`) and sent as an `analysis.completed` webhook. Runs with no new messages are skipped. Pause, resume or change one with `wa_schedule_update`; `wa_schedule_list` shows the next run, last status and number of saved results; `wa_schedule_run` runs one now.
 
 Without Codex, set `ai_provider` to `client`: the tools return the transcript and your MCP client's own model does the analysis.
 
@@ -264,7 +274,7 @@ Without Codex, set `ai_provider` to `client`: the tools return the transcript an
 | Groups | `wa_list_groups`, `wa_find_group`, `wa_get_group`, `wa_group_create`, `wa_group_participants`, `wa_group_update`, `wa_group_invite_link`, `wa_group_leave` |
 | Webhooks | `wa_webhook_create`, `wa_webhook_list`, `wa_webhook_update`, `wa_webhook_delete`, `wa_webhook_test`, `wa_webhook_deliveries`, `wa_webhook_retry` |
 | Rules | `wa_rule_create`, `wa_rule_list`, `wa_rule_update`, `wa_rule_delete` |
-| AI | `wa_analyze_messages`, `wa_find_my_tasks`, `wa_ai_status`, `wa_codex_login`, `wa_codex_logout`, `wa_ai_models`, `wa_set_ai_model`, `wa_get_analysis`, `wa_list_analyses`, `wa_schedule_create`, `wa_schedule_list`, `wa_schedule_run`, `wa_schedule_delete` |
+| AI | `wa_analyze_messages`, `wa_find_my_tasks`, `wa_ai_status`, `wa_codex_login`, `wa_codex_logout`, `wa_ai_models`, `wa_set_ai_model`, `wa_get_analysis`, `wa_list_analyses`, `wa_schedule_create`, `wa_schedule_update`, `wa_schedule_list`, `wa_schedule_run`, `wa_schedule_delete` |
 | Settings | `wa_get_settings`, `wa_update_settings` |
 
 ## Commands

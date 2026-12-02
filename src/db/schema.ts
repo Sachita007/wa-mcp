@@ -195,5 +195,14 @@ CREATE TABLE schedules (
   last_run_at INTEGER,
   created_at  INTEGER NOT NULL
 );
+`,
+	// 2: interval schedules ("every 15m"), since-last-run windows, run status; link analyses to their schedule
+	`
+ALTER TABLE schedules ADD COLUMN every_sec INTEGER;            -- interval schedule (then cron = '')
+ALTER TABLE schedules ADD COLUMN since_last INTEGER NOT NULL DEFAULT 0; -- analyse messages since the previous run
+ALTER TABLE schedules ADD COLUMN skip_empty INTEGER NOT NULL DEFAULT 1; -- no messages in window: skip quietly
+ALTER TABLE schedules ADD COLUMN last_status TEXT;
+ALTER TABLE analyses ADD COLUMN schedule_id INTEGER;
+CREATE INDEX idx_analyses_schedule ON analyses(schedule_id, created_at DESC);
 `
 ]

@@ -20,6 +20,11 @@ import {
 	getAnalysis,
 	listAnalyses,
 	listSchedules,
+	parseDuration,
+	nextRun,
+	updateSchedule,
+	ALL_CHATS,
+	formatDuration,
 	runScheduleNow
 } from '../../ai/index.ts'
 import { db } from '../../db/index.ts'
@@ -44,6 +49,7 @@ function analysisView(a: AnalysisRow, withResult = true) {
 		prompt: a.prompt,
 		provider: a.provider,
 		message_count: a.message_count,
+		schedule: a.schedule_id ? ((db().query('SELECT name FROM schedules WHERE id = ?').get(a.schedule_id) as { name: string } | null)?.name ?? `#${a.schedule_id} (deleted)`) : null,
 		created: new Date(a.created_at).toISOString(),
 		...(withResult ? { result } : {})
 	}
@@ -51,17 +57,23 @@ function analysisView(a: AnalysisRow, withResult = true) {
 
 function scheduleView(s: ScheduleRow) {
 	const wh = s.webhook_id ? (db().query('SELECT name FROM webhooks WHERE id = ?').get(s.webhook_id) as { name: string } | null) : null
+	const next = nextRun(s)
+	const runs = (db().query('SELECT COUNT(*) AS n FROM analyses WHERE schedule_id = ?').get(s.id) as { n: number }).n
 	return {
 		id: s.id,
 		name: s.name,
-		cron: s.cron,
-		chat: describeChat(s.chat_jid),
+		when: s.every_sec ? `every ${formatDuration(s.every_sec)}` : `cron "${s.cron}"`,
+		chat: s.chat_jid === ALL_CHATS ? 'all relevant chats' : describeChat(s.chat_jid),
 		type: s.type,
 		prompt: s.prompt,
-		range_hours: s.range_hours,
+		window: s.since_last ? `since previous run (first run: last ${formatDuration(Math.round(s.range_hours * 3600))})` : `last ${formatDuration(Math.round(s.range_hours * 3600))}`,
+		skip_when_no_messages: !!s.skip_empty,
 		webhook: wh?.name ?? null,
 		enabled: !!s.enabled,
-		last_run: s.last_run_at ? new Date(s.last_run_at).toISOString() : null
+		next_run: next ? next.toISOString() : null,
+		last_run: s.last_run_at ? new Date(s.last_run_at).toISOString() : null,
+		last_status: s.last_status,
+		saved_results: runs
 	}
 }
 
@@ -145,12 +157,18 @@ export function registerAiTools(server: McpServer) {
 		'wa_list_analyses',
 		{
 			title: 'List saved analyses',
-			description: 'List saved analyses (newest first), optionally for one chat. Results are omitted; fetch one with wa_get_analysis.',
-			input: { chat: z.string().optional(), limit: z.number().int().min(1).max(100).default(20) },
+			description: 'List saved analyses (newest first), optionally for one chat and/or one schedule (name or id). Results are omitted; fetch one with wa_get_analysis.',
+			input: { chat: z.string().optional(), schedule: idOrName.optional(), limit: z.number().int().min(1).max(100).default(20) },
 			hints: { readOnly: true }
 		},
-		({ chat, limit }) => {
-			const rows = listAnalyses({ chatJid: chat ? storedChatJid(resolveChat(chat).jid) : undefined, limit })
+		({ chat, schedule, limit }) => {
+			let scheduleId: number | undefined
+			if (schedule !== undefined) {
+				const sc = listSchedules().find(x => x.id === Number(schedule) || x.name.toLowerCase() === String(schedule).toLowerCase())
+				if (!sc) throw new UserError(`Schedule "${schedule}" not found. Use wa_schedule_list.`)
+				scheduleId = sc.id
+			}
+			const rows = listAnalyses({ chatJid: chat ? storedChatJid(resolveChat(chat).jid) : undefined, scheduleId, limit })
 			return { count: rows.length, analyses: rows.map((a) => analysisView(a, false)) }
 		}
 	)
@@ -181,25 +199,86 @@ export function registerAiTools(server: McpServer) {
 		}
 	)
 
+	const timingHelp =
+		'How often: `every` = any interval ("15m", "45 minutes", "1h30m", "2h", "1d", "1w"; min 1 minute), OR `cron` = clock times in the configured timezone ("0 9 * * *" daily 09:00, "*/10 9-18 * * 1-5" every 10 min in office hours on weekdays, "0 20 * * 0" Sundays 20:00).'
+	const windowHelp =
+		'Which messages each run reads: `range` = a fixed look-back ("30m", "6h", "7d"; default: the interval, or 24h for cron), or `since_last` = everything since the previous run (default true for `every` schedules, so nothing is analysed twice).'
+
 	defineTool(
 		server,
 		'wa_schedule_create',
 		{
 			title: 'Schedule recurring analysis',
 			description:
-				'Run an analysis on a cron schedule (e.g. "0 9 * * *" daily at 9:00 in the configured timezone) for a chat over the last range_hours. The result is delivered as an "analysis.completed" webhook event (to `webhook` if given, else all subscribed webhooks) and saved. Uses the Codex provider.',
+				`Run any analysis automatically, at any interval. ${timingHelp} ${windowHelp} Every run is saved in the database (see wa_list_analyses with schedule=...) and sent as an "analysis.completed" webhook event (to \`webhook\` if given, else all subscribed webhooks). Runs with no messages are skipped unless skip_empty=false. For type "my_tasks" the chat may be omitted to sweep all relevant chats. Uses Codex.`,
 			input: {
 				name: z.string().min(1),
-				cron: z.string().min(1).describe('5-field cron expression.'),
-				chat: z.string(),
+				every: z.string().optional().describe('Interval, e.g. "15m", "2h", "1d"'),
+				cron: z.string().optional().describe('5-field cron expression (alternative to every)'),
+				chat: z.string().optional().describe('Group/person name or number. Omit only for type my_tasks (= all relevant chats).'),
 				type: z.enum(ANALYSIS_TYPES).default('summary'),
-				prompt: z.string().optional(),
-				range_hours: z.number().positive().max(24 * 90).default(24),
+				prompt: z.string().optional().describe('Required for custom; extra instructions otherwise'),
+				range: z.string().optional().describe('Fixed look-back per run, e.g. "1h", "24h", "7d"'),
+				since_last: z.boolean().optional(),
+				skip_empty: z.boolean().default(true),
 				webhook: idOrName.optional()
 			}
 		},
-		({ name, cron, chat, type, prompt, range_hours, webhook }) =>
-			scheduleView(createSchedule({ name, cron, chatJid: storedChatJid(resolveChat(chat).jid), type: type as AnalysisType, prompt, rangeHours: range_hours, webhook }))
+		({ name, every, cron, chat, type, prompt, range, since_last, skip_empty, webhook }) =>
+			scheduleView(
+				createSchedule({
+					name,
+					every,
+					cron,
+					chatJid: chat ? storedChatJid(resolveChat(chat).jid) : ALL_CHATS,
+					type: type as AnalysisType,
+					prompt,
+					rangeHours: range ? parseDuration(range) / 3600 : undefined,
+					sinceLast: since_last,
+					skipEmpty: skip_empty,
+					webhook
+				})
+			)
+	)
+
+	defineTool(
+		server,
+		'wa_schedule_update',
+		{
+			title: 'Change / pause schedule',
+			description: `Change a scheduled analysis (by name or id): pause/resume with enabled, or change any of every/cron, chat, type, prompt, range, since_last, skip_empty, webhook (null removes it), name. ${timingHelp}`,
+			input: {
+				schedule: idOrName,
+				enabled: z.boolean().optional(),
+				every: z.string().optional(),
+				cron: z.string().optional(),
+				chat: z.string().optional(),
+				type: z.enum(ANALYSIS_TYPES).optional(),
+				prompt: z.string().optional(),
+				range: z.string().optional(),
+				since_last: z.boolean().optional(),
+				skip_empty: z.boolean().optional(),
+				webhook: idOrName.nullable().optional(),
+				name: z.string().optional()
+			},
+			hints: { idempotent: true }
+		},
+		({ schedule, enabled, every, cron, chat, type, prompt, range, since_last, skip_empty, webhook, name }) =>
+			scheduleView(
+				updateSchedule(schedule, {
+					enabled,
+					every,
+					cron,
+					chatJid: chat === undefined ? undefined : chat === '*' || /^all( chats)?$/i.test(chat) ? ALL_CHATS : storedChatJid(resolveChat(chat).jid),
+					type: type as AnalysisType | undefined,
+					prompt,
+					rangeHours: range ? parseDuration(range) / 3600 : undefined,
+					sinceLast: since_last,
+					skipEmpty: skip_empty,
+					webhook,
+					name
+				})
+			)
 	)
 
 	defineTool(server, 'wa_schedule_list', { title: 'List schedules', description: 'List scheduled analyses.', input: {}, hints: { readOnly: true } }, () => ({ schedules: listSchedules().map(scheduleView) }))
@@ -217,7 +296,7 @@ export function registerAiTools(server: McpServer) {
 	defineTool(
 		server,
 		'wa_schedule_run',
-		{ title: 'Run schedule now', description: 'Run a scheduled analysis immediately (by name or id); the result is also delivered via its webhook.', input: { schedule: idOrName }, hints: { openWorld: true } },
+		{ title: 'Run schedule now', description: 'Run a scheduled analysis immediately (by name or id); the result is saved and delivered via its webhook. For interval schedules the next run is counted from now.', input: { schedule: idOrName }, hints: { openWorld: true } },
 		({ schedule }) => runScheduleNow(schedule)
 	)
 
