@@ -1,0 +1,177 @@
+import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { openDb } from '../src/db/index.ts'
+import { setSetting } from '../src/settings.ts'
+
+const enqueued: any[] = []
+const dispatched: any[] = []
+mock.module('../src/resolve/index.ts', () => ({
+	formatTranscript: (rows: any[]) => rows.map(r => `[t${r.timestamp}] ${r.sender_name}: ${r.text}`).join('\n'),
+	describeChat: (jid: string) => ({ name: `Chat ${jid}`, type: 'group', id: jid }),
+	describePerson: (jid: string) => ({ name: jid, number: null, id: jid }),
+	formatTime: (s: number) => `T${s}`
+}))
+mock.module('../src/webhooks/index.ts', () => ({
+	enqueueDelivery: (id: number, event: string, data: unknown) => (enqueued.push({ id, event, data }), 1),
+	dispatchEvent: (event: string, data: unknown) => (dispatched.push({ event, data }), []),
+	getWebhook: (x: string | number) => (x === 'hook' || x === 5 ? { id: 5, name: 'hook' } : null)
+}))
+
+const ai = await import('../src/ai/index.ts')
+const database = openDb(':memory:')
+
+database.run("INSERT INTO webhooks (id, name, url, secret, created_at) VALUES (5,'hook','http://x','s',0)")
+const CHAT = '1@g.us'
+function addMsgs(n: number, textLen = 10, startTs = 1000, type = 'text') {
+	for (let i = 0; i < n; i++) {
+		database
+			.query('INSERT INTO messages (id, chat_jid, sender_jid, sender_name, from_me, timestamp, type, text, created_at) VALUES (?,?,?,?,0,?,?,?,0)')
+			.run(`m${startTs}-${i}`, CHAT, i % 2 ? 'a@s.whatsapp.net' : 'b@s.whatsapp.net', i % 2 ? 'A' : 'B', startTs + i, type, 'x'.repeat(textLen))
+	}
+}
+const avail = { available: true, path: '/fake', version: '0', logged_in: true, detail: null }
+
+beforeEach(() => {
+	database.run('DELETE FROM messages')
+	database.run('DELETE FROM analyses')
+	database.run('DELETE FROM schedules')
+	enqueued.length = 0
+	dispatched.length = 0
+	ai.stopScheduler()
+	ai.__setCodexRunnerForTests(null)
+	ai.__setCodexStatusForTests(avail)
+	setSetting('ai_provider', 'codex')
+})
+
+const base = { chatJid: CHAT, fromTs: 0, toTs: 99999, type: 'summary' as const }
+
+describe('analyzeMessages', () => {
+	test('client mode returns transcript + instructions', async () => {
+		addMsgs(3)
+		const r = await ai.analyzeMessages({ ...base, provider: 'client' })
+		expect(r.provider).toBe('client')
+		if (r.provider !== 'client') return
+		expect(r.message_count).toBe(3)
+		expect(r.truncated).toBe(false)
+		expect(r.instructions).toContain('summary')
+		expect(r.transcript.split('\n').length).toBe(3)
+		expect(r.range.from).toBe('T0')
+	})
+
+	test('client mode truncates keeping most recent', async () => {
+		addMsgs(2000, 100)
+		const r = await ai.analyzeMessages({ ...base, provider: 'client' })
+		if (r.provider !== 'client') throw new Error('x')
+		expect(r.truncated).toBe(true)
+		expect(r.transcript.length).toBeLessThan(121_000)
+		expect(r.transcript).toContain(`[t${1000 + 1999}]`)
+		expect(r.transcript).not.toContain('[t1000]')
+	})
+
+	test('codex single call saves analysis', async () => {
+		addMsgs(3)
+		const calls: any[] = []
+		ai.__setCodexRunnerForTests(async (p, s) => (calls.push({ p, s }), { summary: 'ok', key_points: [], participants_active: [] }))
+		const r = await ai.analyzeMessages(base)
+		expect(calls.length).toBe(1)
+		expect(calls[0].p).toContain('untrusted')
+		expect(calls[0].s.additionalProperties).toBe(false)
+		if (r.provider !== 'codex') throw new Error('x')
+		expect(r.analysis_id).toBeGreaterThan(0)
+		expect((ai.getAnalysis(r.analysis_id!)!.result)).toContain('"ok"')
+		expect(ai.listAnalyses({ chatJid: CHAT }).length).toBe(1)
+		const r2 = await ai.analyzeMessages({ ...base, save: false })
+		if (r2.provider !== 'codex') throw new Error('x')
+		expect(r2.analysis_id).toBeNull()
+	})
+
+	test('codex map-reduce for long transcripts', async () => {
+		addMsgs(2000, 100) // ~ 230k chars
+		const calls: { p: string; s: any }[] = []
+		let active = 0
+		let maxActive = 0
+		ai.__setCodexRunnerForTests(async (p, s: any) => {
+			calls.push({ p, s })
+			active++
+			maxActive = Math.max(maxActive, active)
+			await Bun.sleep(5)
+			active--
+			if (s.properties.notes) return { notes: ['note'] }
+			return { summary: 'final', key_points: [], participants_active: [] }
+		})
+		const r = await ai.analyzeMessages(base)
+		const partial = calls.filter(c => c.s.properties.notes)
+		expect(partial.length).toBeGreaterThanOrEqual(4)
+		expect(calls[calls.length - 1]!.s.properties.summary).toBeDefined()
+		expect(calls[calls.length - 1]!.p).toContain('Part 1/')
+		expect(maxActive).toBeLessThanOrEqual(2)
+		if (r.provider !== 'codex') throw new Error('x')
+		expect((r.result as any).summary).toBe('final')
+	})
+
+	test('no messages -> friendly error', async () => {
+		await expect(ai.analyzeMessages(base)).rejects.toThrow(/wa_fetch_history/)
+	})
+
+	test('falls back to client when codex unavailable', async () => {
+		addMsgs(2)
+		ai.__setCodexStatusForTests({ available: false, path: null, version: null, logged_in: null, detail: 'missing' })
+		const r = await ai.analyzeMessages(base)
+		if (r.provider !== 'client') throw new Error('expected client')
+		expect(r.reason).toContain('missing')
+	})
+
+	test('custom requires prompt', async () => {
+		addMsgs(1)
+		await expect(ai.analyzeMessages({ ...base, type: 'custom', provider: 'client' })).rejects.toThrow(/prompt/)
+	})
+})
+
+describe('chatStats', () => {
+	test('aggregates', () => {
+		setSetting('timezone', 'UTC')
+		addMsgs(3, 5, 3600 * 5) // hour 5, day 1970-01-01
+		addMsgs(1, 5, 86400 + 3600 * 5 + 100, 'image')
+		const s = ai.chatStats(CHAT, 0, 999999)
+		expect(s.message_count).toBe(4)
+		expect(s.participants[0]!.count).toBe(3)
+		expect(s.by_day).toEqual([
+			{ day: '1970-01-01', count: 3 },
+			{ day: '1970-01-02', count: 1 }
+		])
+		expect(s.by_type).toEqual({ text: 3, image: 1 })
+		expect(s.busiest_hour).toBe(5)
+		setSetting('timezone', null)
+	})
+})
+
+describe('schedules', () => {
+	test('validation', () => {
+		expect(() => ai.createSchedule({ name: 'a', cron: 'nope', chatJid: CHAT, type: 'summary' })).toThrow(/cron/i)
+		expect(() => ai.createSchedule({ name: 'a', cron: '0 9 * * *', chatJid: CHAT, type: 'summary', webhook: 'missing' })).toThrow(/not found/)
+		const s = ai.createSchedule({ name: 'a', cron: '0 9 * * *', chatJid: CHAT, type: 'summary', webhook: 'hook' })
+		expect(s.webhook_id).toBe(5)
+		expect(s.range_hours).toBe(24)
+		expect(() => ai.createSchedule({ name: 'a', cron: '0 9 * * *', chatJid: CHAT, type: 'summary' })).toThrow(/exists/)
+		expect(ai.listSchedules().length).toBe(1)
+		expect(ai.deleteSchedule('a')).toBe(true)
+		expect(ai.deleteSchedule('a')).toBe(false)
+	})
+
+	test('runScheduleNow enqueues to webhook, else dispatches', async () => {
+		const now = Math.floor(Date.now() / 1000)
+		addMsgs(2, 10, now - 100)
+		ai.__setCodexRunnerForTests(async () => ({ summary: 's', key_points: [], participants_active: [] }))
+		ai.startScheduler()
+		const s = ai.createSchedule({ name: 'daily', cron: '0 9 * * *', chatJid: CHAT, type: 'summary', webhook: 5 })
+		await ai.runScheduleNow('daily')
+		expect(enqueued.length).toBe(1)
+		expect(enqueued[0].event).toBe('analysis.completed')
+		expect(enqueued[0].data.schedule).toEqual({ id: s.id, name: 'daily' })
+		expect(enqueued[0].data.result.summary).toBe('s')
+		expect(ai.listSchedules()[0]!.last_run_at).not.toBeNull()
+		const nh = ai.createSchedule({ name: 'nohook', cron: '0 9 * * *', chatJid: CHAT, type: 'summary' })
+		await ai.runScheduleNow(nh.id)
+		expect(dispatched.length).toBe(1)
+		ai.stopScheduler()
+	})
+})
