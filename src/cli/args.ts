@@ -5,6 +5,7 @@ export interface GlobalFlags {
 	noOpen: boolean
 	token?: string
 	showToken: boolean
+	json: boolean
 	help: boolean
 }
 
@@ -17,7 +18,7 @@ export interface ParsedArgs {
 
 /** Hand-rolled argv parser (argv WITHOUT the executable/script entries). Supports `--flag value` and `--flag=value`. */
 export function parseArgs(argv: string[]): ParsedArgs {
-	const flags: GlobalFlags = { noOpen: false, showToken: false, help: false }
+	const flags: GlobalFlags = { noOpen: false, showToken: false, json: false, help: false }
 	const positionals: string[] = []
 	const errors: string[] = []
 	const valued = new Set(['--data-dir', '--port', '--host', '--token'])
@@ -57,6 +58,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
 		}
 		if (name === '--no-open') flags.noOpen = true
 		else if (name === '--show-token') flags.showToken = true
+		else if (name === '--json') flags.json = true
 		else if (name === '--help') flags.help = true
 		else if (name === '--version') positionals.unshift('version')
 		else errors.push(`unknown option: ${name}`)
