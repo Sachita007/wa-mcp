@@ -4,6 +4,13 @@ A **WhatsApp MCP server in a single executable.** Link your WhatsApp account onc
 
 Built on [Baileys](https://github.com/WhiskeySockets/Baileys) (WhatsApp Web multi-device protocol), Bun and SQLite. No Docker, no Node install, no browser automation.
 
+> **Let an AI agent install it:** give your agent (Claude Code, Codex, Cursor...) this link: [`docs/AGENT_SETUP.md`](docs/AGENT_SETUP.md). It installs, sets up start-on-boot and connects itself; you only scan a QR code.
+>
+> Copy-paste prompt:
+> ```
+> Install wa-mcp on this machine by following <REPO_URL>/blob/main/docs/AGENT_SETUP.md
+> ```
+
 ## Features
 
 - **One file, any machine**: Linux, macOS, Windows (x64 and arm64). Data lives in one folder (`~/.wa-mcp`).
@@ -15,22 +22,147 @@ Built on [Baileys](https://github.com/WhiskeySockets/Baileys) (WhatsApp Web mult
 - **AI analysis** (summaries, action items, decisions, sentiment...) through your local **Codex** login, or return the transcript to your MCP client.
 - **Scheduled analyses** (cron) that deliver results to a webhook.
 - Works over **HTTP** (one daemon, many clients) or **stdio** (bridges to the daemon automatically).
-- **Autostart** as a systemd user service, LaunchAgent or Windows scheduled task.
+- **Start on boot** on Linux (systemd), macOS (LaunchAgent) and Windows (Startup launcher).
 - Outgoing rate limiting to reduce ban risk.
 
-## Quick start
+## Install
 
-1. Download the binary for your platform from the releases page (or [build it](#building-from-source)) and make it executable:
+One command per OS, run from a clone of this repo. The installer builds the binary, adds it to your `PATH`, sets up start-on-boot and waits until the server answers. Replace `<REPO_URL>` with the git URL of this repository.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Prerequisites | `git`, `curl` | `git` (Xcode CLT) | `git`, PowerShell 5.1+ |
+| Bun 1.3+ | auto-installed (asks first; `--yes` skips) | same | same |
+| Binary | `~/.local/bin/wa-mcp` | `~/.local/bin/wa-mcp` | `%LOCALAPPDATA%\Programs\wa-mcp\wa-mcp.exe` |
+| Data dir | `~/.wa-mcp` | `~/.wa-mcp` | `%USERPROFILE%\.wa-mcp` |
+| Start on boot | systemd user unit | LaunchAgent | Startup-folder launcher |
+
+Installer options: `--repo <git-url>` (clone to `~/.local/share/wa-mcp/src` and build), `--binary <path>` (install a prebuilt binary), `--prefix <dir>`, `--data-dir <dir>`, `--port <n>`, `--no-service`, `--yes` (non-interactive), `--uninstall` (+ `--purge` to delete data). On Windows the same options are PowerShell parameters: `-Repo`, `-Binary`, `-Prefix`, `-DataDir`, `-Port`, `-NoService`, `-Yes`, `-Uninstall`, `-Purge`.
+
+The installer ends with machine-readable lines (used by agents):
+```
+WA_MCP_BIN=...  WA_MCP_SETUP_URL=http://127.0.0.1:7777/  WA_MCP_MCP_URL=http://127.0.0.1:7777/mcp
+WA_MCP_LINKED=true|false  WA_MCP_SERVICE=installed|skipped|failed
+```
+
+### Linux
+
+```sh
+git clone <REPO_URL> ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
+./scripts/install.sh
+```
+What happens: stops any running instance, builds `wa-mcp`, installs it to `~/.local/bin`, adds that to `PATH`, runs `wa-mcp service install` (systemd user unit, enabled and started, plus `loginctl enable-linger`), waits for `http://127.0.0.1:7777/health`, prints your client config.
+
+Where things live:
+
+| What | Path |
+|---|---|
+| Binary | `~/.local/bin/wa-mcp` |
+| Data (DB, session, media) | `~/.wa-mcp` |
+| Service file | `~/.config/systemd/user/wa-mcp.service` |
+| Logs | `journalctl --user -u wa-mcp -f` |
+
+**Headless server / remote machine.** No browser there? Either:
+- Tunnel the setup page: `ssh -L 7777:127.0.0.1:7777 you@host`, then open <http://127.0.0.1:7777/> locally and scan the QR; or
+- Use a pairing code (run on the server, phone number with country code):
+  ```sh
+  wa-mcp pair 919876543210
+  ```
+  Then on the phone: WhatsApp > Settings > Linked devices > Link a device > **Link with phone number instead** and enter the printed code. It works whether or not the service is running. (Same thing over HTTP: `curl -s -X POST http://127.0.0.1:7777/api/pair -H 'content-type: application/json' -d '{"phone":"919876543210"}'`.)
+
+### macOS
+
+```sh
+git clone <REPO_URL> ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
+./scripts/install.sh
+```
+What happens: same as Linux, plus the installer removes the quarantine attribute and ad-hoc codesigns the binary (required on Apple Silicon, otherwise the process is `killed: 9`). The service is a LaunchAgent.
+
+| What | Path |
+|---|---|
+| Binary | `~/.local/bin/wa-mcp` |
+| Data | `~/.wa-mcp` |
+| Service file | `~/Library/LaunchAgents/com.wa-mcp.plist` |
+| Logs | `~/.wa-mcp/wa-mcp.log` |
+
+**Gatekeeper.** If you download a prebuilt binary instead of building, macOS may block it. Fix:
+```sh
+xattr -d com.apple.quarantine ./wa-mcp-darwin-arm64
+codesign --force --sign - ./wa-mcp-darwin-arm64
+./scripts/install.sh --binary ./wa-mcp-darwin-arm64
+```
+Add `~/.local/bin` to `PATH` if your shell was already open (`exec zsh`).
+
+### Windows
+
+PowerShell (no admin needed):
+```powershell
+git clone <REPO_URL> $env:LOCALAPPDATA\wa-mcp\src
+cd $env:LOCALAPPDATA\wa-mcp\src
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\install.ps1
+# or, without changing the policy:
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+What happens: same as Linux; the launcher `wa-mcp.vbs` is placed in your Startup folder (`shell:startup`) so it runs hidden at logon. The installer adds the install dir to your user `PATH`; open a new terminal afterwards.
+
+| What | Path |
+|---|---|
+| Binary | `%LOCALAPPDATA%\Programs\wa-mcp\wa-mcp.exe` |
+| Data | `%USERPROFILE%\.wa-mcp` |
+| Startup launcher | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\wa-mcp.vbs` |
+| Logs | `<data dir>\wa-mcp.log` |
+
+**SmartScreen.** A downloaded `wa-mcp.exe` may show "Windows protected your PC": click **More info > Run anyway**, or unblock it first: `Unblock-File .\wa-mcp.exe`. Binaries built by the installer are not affected.
+
+### Link WhatsApp
+
+1. Open <http://127.0.0.1:7777/> (the installer prints it; first run opens it if a browser is available).
+2. On your phone: **WhatsApp > Settings > Linked devices > Link a device**, scan the QR, or choose a pairing code on the page.
+3. Check:
    ```sh
-   chmod +x wa-mcp-linux-x64 && mv wa-mcp-linux-x64 ~/.local/bin/wa-mcp
+   wa-mcp status
+   wa-mcp status --json     # {"running":true,"linked":true,"state":"open",...}
    ```
-2. Run it:
-   ```sh
-   wa-mcp
-   ```
-   A QR code appears in the terminal and the setup page opens at <http://127.0.0.1:7777>.
-3. On your phone: **WhatsApp > Settings > Linked devices > Link a device**, scan the QR (or use a pairing code: `wa-mcp pair 919876543210`).
-4. Paste the MCP config for your client (setup page, or `wa-mcp config`).
+4. Connect your AI client: `wa-mcp config` (see [Connecting clients](#connecting-clients)).
+
+### Update
+
+```sh
+cd ~/.local/share/wa-mcp/src && git pull && ./scripts/install.sh --yes      # Windows: git pull; .\scripts\install.ps1 -Yes
+```
+Re-running the installer is safe: it stops the old instance, replaces the binary and restarts the service. Your data and WhatsApp link are kept.
+
+### Uninstall
+
+```sh
+./scripts/install.sh --uninstall            # keeps ~/.wa-mcp
+./scripts/install.sh --uninstall --purge    # also deletes all data (messages, session)
+```
+Windows: `.\scripts\install.ps1 -Uninstall [-Purge]`. To also unlink on the phone side, run `wa-mcp logout` first (or remove the device in WhatsApp > Linked devices).
+
+## Start on boot
+
+`wa-mcp service install` (run by the installer unless you pass `--no-service`) registers the daemon `wa-mcp serve --no-open` with your OS. The service carries the installer's `PATH`, so `codex` is found.
+
+| OS | Mechanism | Starts | File | Logs |
+|---|---|---|---|---|
+| Linux | systemd **user** unit, enabled + started; `loginctl enable-linger $USER` | at boot, even with nobody logged in | `~/.config/systemd/user/wa-mcp.service` | `journalctl --user -u wa-mcp -f` |
+| macOS | LaunchAgent (`RunAtLoad` + `KeepAlive`) | at login | `~/Library/LaunchAgents/com.wa-mcp.plist` | `<data dir>/wa-mcp.log` |
+| Windows | hidden launcher `wa-mcp.vbs` in the Startup folder | at logon, no console window, no admin | `shell:startup\wa-mcp.vbs` | `<data dir>\wa-mcp.log` |
+
+Check / disable:
+```sh
+wa-mcp service status
+wa-mcp service uninstall
+# Linux extras
+systemctl --user status wa-mcp
+systemctl --user restart wa-mcp
+# macOS extras
+launchctl list | grep wa-mcp
+```
+
+**No systemd** (WSL without systemd, Alpine/OpenRC, containers): run `wa-mcp serve --no-open` under your own init. Examples: `nohup wa-mcp serve --no-open >> ~/.wa-mcp/wa-mcp.log 2>&1 &`, an OpenRC/runit service, or a cron line `@reboot /home/you/.local/bin/wa-mcp serve --no-open >> /home/you/.wa-mcp/wa-mcp.log 2>&1`.
 
 ## Connecting clients
 
@@ -38,7 +170,7 @@ Run `wa-mcp config [claude-code|claude-desktop|codex|cursor]` for snippets with 
 
 **Claude Code**
 ```sh
-claude mcp add --transport http wa-mcp http://127.0.0.1:7777/mcp
+claude mcp add --transport http --scope user wa-mcp http://127.0.0.1:7777/mcp
 # or stdio (starts on demand, shares the running daemon's session):
 claude mcp add wa-mcp -- /path/to/wa-mcp stdio
 ```
@@ -112,14 +244,14 @@ Install the [Codex CLI](https://github.com/openai/codex) and run `codex login` o
 wa-mcp                     start + QR on first run
 wa-mcp serve               daemon (HTTP /mcp + setup page + WhatsApp)
 wa-mcp stdio               MCP over stdio (bridge or standalone)
-wa-mcp status              connection state
+wa-mcp status [--json]     connection state
 wa-mcp pair <phone>        pairing-code login
 wa-mcp logout              unlink this device
 wa-mcp config [client]     MCP config snippets (--show-token to print the access token)
 wa-mcp service install|uninstall|status
 wa-mcp version | help
 ```
-Flags: `--data-dir <dir>`, `--port <n>`, `--host <h>`, `--no-open`, `--token <t>`.
+Flags: `--data-dir <dir>`, `--port <n>`, `--host <h>`, `--no-open`, `--token <t>`, `--show-token`, `--json`.
 
 ## Configuration
 
@@ -138,14 +270,21 @@ Settings (change with `wa_update_settings`): `default_country_code`, `timezone`,
 
 **Security.** By default the server listens on `127.0.0.1` only, rejects requests with foreign `Host`/`Origin` headers (DNS-rebinding protection), and needs no token. If you bind to another address (`--host 0.0.0.0`) or set `WA_MCP_REQUIRE_TOKEN=1`, `/mcp` and `/api/*` require `Authorization: Bearer <token>` (a random token is generated on first run: `wa-mcp config --show-token`). Anyone who can call the MCP endpoint can read and send your messages, so keep it private.
 
-## Running as a service
+## Troubleshooting
 
-```sh
-wa-mcp service install     # systemd --user (Linux), LaunchAgent (macOS), Task Scheduler (Windows)
-wa-mcp service status
-wa-mcp service uninstall
-```
-On Linux run `loginctl enable-linger $USER` to keep it running when you are logged out; logs via `journalctl --user -u wa-mcp -f`.
+| Symptom | Fix |
+|---|---|
+| "Port 7777 is already in use" | Another process (or a second wa-mcp) holds it. Install with `--port 7788` (`-Port 7788`), or stop the other process. Update your client URLs to the new port. |
+| QR never appears / error 428 | Linked-device identity is chosen automatically with a fallback. Check logs (below), make sure the machine can reach `web.whatsapp.com`, update wa-mcp, and retry. |
+| `connectionReplaced` | Another wa-mcp or device is using the same session. Run only one wa-mcp per account and data dir: `wa-mcp service status`, stop stray `wa-mcp serve` processes. |
+| Logged out on the phone | `wa-mcp logout`, then link again on the setup page. |
+| "Codex not found" when running as a service | The service has a minimal environment. Re-run the installer from a shell where `codex` works, or set `codex_path` to its absolute path with `wa_update_settings`. |
+| macOS `killed: 9` | Binary is unsigned: `codesign --force --sign - ~/.local/bin/wa-mcp` (and `xattr -d com.apple.quarantine` it). |
+| Windows SmartScreen | See [Windows](#windows). |
+| `wa-mcp: command not found` | Open a new terminal; or add `~/.local/bin` (Windows: the install dir) to `PATH`. |
+| Pairing code error | Use the full number with country code, digits only. If already linked, `wa-mcp logout` first. |
+
+Logs: Linux `journalctl --user -u wa-mcp -f`; macOS `~/.wa-mcp/wa-mcp.log`; Windows `%USERPROFILE%\.wa-mcp\wa-mcp.log` (adjust if you used `--data-dir`). Raise detail with `WA_MCP_LOG_LEVEL=debug`.
 
 ## Building from source
 
