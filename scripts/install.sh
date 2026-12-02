@@ -14,6 +14,7 @@ REPO=""
 BINARY=""
 PREFIX=""
 DATA_DIR=""
+PREFIX_SET=""
 PORT=""
 NO_SERVICE=0
 YES=0
@@ -59,8 +60,8 @@ while [ $# -gt 0 ]; do
     --repo=*) REPO="${1#*=}"; shift ;;
     --binary) need_val "$@"; BINARY="$2"; shift 2 ;;
     --binary=*) BINARY="${1#*=}"; shift ;;
-    --prefix) need_val "$@"; PREFIX="$2"; shift 2 ;;
-    --prefix=*) PREFIX="${1#*=}"; shift ;;
+    --prefix) need_val "$@"; PREFIX="$2"; PREFIX_SET=1; shift 2 ;;
+    --prefix=*) PREFIX="${1#*=}"; PREFIX_SET=1; shift ;;
     --data-dir) need_val "$@"; DATA_DIR="$2"; shift 2 ;;
     --data-dir=*) DATA_DIR="${1#*=}"; shift ;;
     --port) need_val "$@"; PORT="$2"; shift 2 ;;
@@ -141,20 +142,42 @@ on_path() {
 }
 
 # ---------- uninstall ----------
+defaults_file() { echo "${WA_MCP_DEFAULTS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/wa-mcp/defaults.json}"; }
+# json_str <key>: read a string value from the defaults file (written by `wa-mcp service install`).
+json_str() {
+  local f; f="$(defaults_file)"
+  [ -f "$f" ] || return 0
+  grep -oE '"'"$1"'"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' "$f" | head -n1 \
+    | sed -E 's/^"[^"]*"[[:space:]]*:[[:space:]]*"//; s/"$//; s/\\"/"/g; s/\\\\/\\/g'
+}
+
 do_uninstall() {
   info "Uninstalling wa-mcp"
+  # Prefer what the last install recorded, so --prefix/--data-dir/--port need not be repeated.
+  local saved_bin saved_data removed=0
+  saved_bin="$(json_str bin)"
+  saved_data="$(json_str data_dir)"
+  if [ -z "$PREFIX_SET" ] && [ ! -e "$BIN" ] && [ -n "$saved_bin" ] && [ -e "$saved_bin" ]; then BIN="$saved_bin"; fi
   local bin="$BIN"
   [ -x "$bin" ] || bin="$(command -v wa-mcp 2>/dev/null || true)"
-  local data="${DATA_DIR:-${WA_MCP_DATA_DIR:-$HOME/.wa-mcp}}"
+  local data="${DATA_DIR:-${WA_MCP_DATA_DIR:-${saved_data:-$HOME/.wa-mcp}}}"
   if [ -n "$bin" ] && [ -x "$bin" ]; then
     if ! "$bin" service status 2>&1 | grep -qi 'not installed'; then
       "$bin" service uninstall || warn "service uninstall failed"
+      removed=1
     fi
+    # A server started by hand (not as a service) would keep running from the deleted binary.
+    "$bin" stop --data-dir "$data" 2>/dev/null | grep -q '^Stopped' && { say "Stopped the running wa-mcp server"; removed=1; }
   fi
   if [ -e "$BIN" ]; then
     rm -f "$BIN"
     say "Removed $BIN"
+    removed=1
+  elif [ -n "$bin" ] && [ "$bin" != "$BIN" ]; then
+    warn "Found wa-mcp at $bin but not at $BIN; remove it yourself or re-run with --prefix $(dirname "$bin")"
   fi
+  if [ -f "$(defaults_file)" ]; then rm -f "$(defaults_file)"; say "Removed $(defaults_file)"; fi
+  [ "$removed" -eq 1 ] || warn "No wa-mcp install found at $BIN (use the same --prefix you installed with)."
   local f tmp
   while IFS= read -r f; do
     [ -f "$f" ] || continue

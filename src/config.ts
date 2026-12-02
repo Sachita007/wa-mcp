@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 
 /**
  * Runtime paths and process-level config.
@@ -9,10 +9,55 @@ import { mkdirSync } from 'node:fs'
  *   <dataDir>/auth/          Baileys session (multi-file auth state)
  *   <dataDir>/media/         downloaded media
  *
- * Resolution order for dataDir: --data-dir flag (set via setDataDir) > WA_MCP_DATA_DIR env > ~/.wa-mcp
+ * Resolution order (dataDir, port, host): --flag > WA_MCP_* env > install defaults file (written by
+ * `wa-mcp service install`, so later CLI calls find a custom --data-dir/--port) > built-in default.
  * User-editable settings (country code, timezone, AI provider...) live in the DB `settings` table, see src/settings.ts.
  */
-let dataDir = resolve(process.env.WA_MCP_DATA_DIR || join(homedir(), '.wa-mcp'))
+export interface InstallDefaults {
+	data_dir?: string
+	port?: number
+	host?: string
+	/** path of the installed executable */
+	bin?: string
+}
+
+/** Fixed location (independent of the data dir): %APPDATA%\wa-mcp\defaults.json or $XDG_CONFIG_HOME/wa-mcp/defaults.json */
+export function defaultsFilePath(): string {
+	if (process.env.WA_MCP_DEFAULTS_FILE) return process.env.WA_MCP_DEFAULTS_FILE
+	const base = process.platform === 'win32' ? process.env.APPDATA || join(homedir(), 'AppData', 'Roaming') : process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+	return join(base, 'wa-mcp', 'defaults.json')
+}
+
+export function readInstallDefaults(): InstallDefaults {
+	try {
+		const p = defaultsFilePath()
+		if (!existsSync(p)) return {}
+		const j = JSON.parse(readFileSync(p, 'utf8')) as InstallDefaults
+		return {
+			data_dir: typeof j.data_dir === 'string' && j.data_dir ? j.data_dir : undefined,
+			port: Number.isInteger(j.port) && j.port! > 0 && j.port! < 65536 ? j.port : undefined,
+			host: typeof j.host === 'string' && j.host ? j.host : undefined,
+			bin: typeof j.bin === 'string' && j.bin ? j.bin : undefined
+		}
+	} catch {
+		return {}
+	}
+}
+
+export function writeInstallDefaults(d: InstallDefaults): string {
+	const p = defaultsFilePath()
+	mkdirSync(join(p, '..'), { recursive: true })
+	writeFileSync(p, JSON.stringify(d, null, 2) + '\n')
+	return p
+}
+
+export function removeInstallDefaults(): void {
+	rmSync(defaultsFilePath(), { force: true })
+}
+
+const installDefaults = readInstallDefaults()
+
+let dataDir = resolve(process.env.WA_MCP_DATA_DIR || installDefaults.data_dir || join(homedir(), '.wa-mcp'))
 
 export function setDataDir(dir: string) {
 	dataDir = resolve(dir)
@@ -37,5 +82,5 @@ export function ensureDirs() {
 
 export const APP_NAME = 'wa-mcp'
 export const APP_VERSION = '0.1.0'
-export const DEFAULT_PORT = Number(process.env.WA_MCP_PORT || 7777)
-export const DEFAULT_HOST = process.env.WA_MCP_HOST || '127.0.0.1'
+export const DEFAULT_PORT = Number(process.env.WA_MCP_PORT || installDefaults.port || 7777)
+export const DEFAULT_HOST = process.env.WA_MCP_HOST || installDefaults.host || '127.0.0.1'

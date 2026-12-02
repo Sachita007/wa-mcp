@@ -62,6 +62,7 @@ Windows (PowerShell, no admin):
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Yes
 ```
 Options: `--prefix <dir>`, `--data-dir <dir>`, `--port <n>`, `--no-service`, `--repo <url>`, `--binary <path>` (Windows: `-Prefix -DataDir -Port -NoService -Repo -Binary`). Use `--port` only if 7777 is taken. `--no-service` only if the user declines start-on-boot.
+The chosen data dir and port are saved (`~/.config/wa-mcp/defaults.json`, Windows `%APPDATA%\wa-mcp\defaults.json`), so later `wa-mcp status`, `pair`, `config`, `stdio`, and `--uninstall` need no flags. With `--no-service` nothing is saved: pass the same `--data-dir`/`--port` to every command. If you changed the port, use it in every URL below instead of 7777.
 
 What it does: stops any running instance, installs Bun if missing, builds and installs the binary (macOS: removes quarantine and ad-hoc codesigns), adds it to `PATH`, runs `wa-mcp service install`, waits for `http://127.0.0.1:7777/health`, prints `wa-mcp config`.
 
@@ -75,7 +76,7 @@ Start on boot, per OS (set up automatically):
 
 ## Step 4: verify the install
 
-The installer's last lines look like:
+The installer prints the `wa-mcp config` client snippets, then ends with:
 ```
 WA_MCP_BIN=/home/me/.local/bin/wa-mcp
 WA_MCP_SETUP_URL=http://127.0.0.1:7777/
@@ -230,7 +231,7 @@ Data and the WhatsApp link are preserved.
 
 Only on the user's request.
 ```sh
-./scripts/install.sh --uninstall --yes            # keeps data
+./scripts/install.sh --uninstall --yes            # keeps data; stops the server; prefix/data dir come from the saved defaults
 ./scripts/install.sh --uninstall --purge --yes    # also deletes messages and session (confirm first)
 ```
 ```powershell

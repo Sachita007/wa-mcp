@@ -26,8 +26,8 @@ export function buildSnippets(i: SnippetInput): Snippets {
 	const args = stdioArgs(i.self, i.dataDir)
 	const header = i.token ? { Authorization: `Bearer ${i.token}` } : null
 	const stdioEntry = { command: i.self.command, args }
-	const claude_code_http = `claude mcp add --transport http wa-mcp ${i.url}${i.token ? ` --header "Authorization: Bearer ${i.token}"` : ''}`
-	const claude_code_stdio = `claude mcp add wa-mcp -- ${[i.self.command, ...args].map(shq).join(' ')}`
+	const claude_code_http = `claude mcp add --transport http --scope user wa-mcp ${i.url}${i.token ? ` --header "Authorization: Bearer ${i.token}"` : ''}`
+	const claude_code_stdio = `claude mcp add --scope user wa-mcp -- ${[i.self.command, ...args].map(shq).join(' ')}`
 	const claude_desktop = JSON.stringify({ mcpServers: { 'wa-mcp': stdioEntry } }, null, 2)
 	const codex_toml = `[mcp_servers.wa-mcp]\ncommand = ${JSON.stringify(i.self.command)}\nargs = ${JSON.stringify(args)}\n`
 	const codex_http_toml = `[mcp_servers.wa-mcp]\nurl = ${JSON.stringify(i.url)}\n` + (header ? `http_headers = { Authorization = ${JSON.stringify(header.Authorization)} }\n` : '')

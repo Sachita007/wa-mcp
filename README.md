@@ -48,7 +48,7 @@ One command per OS, run from a clone of this repo. The installer builds the bina
 | Data dir | `~/.wa-mcp` | `~/.wa-mcp` | `%USERPROFILE%\.wa-mcp` |
 | Start on boot | systemd user unit | LaunchAgent | Startup-folder launcher |
 
-Installer options: `--repo <git-url>` (clone to `~/.local/share/wa-mcp/src` and build), `--binary <path>` (install a prebuilt binary), `--prefix <dir>`, `--data-dir <dir>`, `--port <n>`, `--no-service`, `--yes` (non-interactive), `--uninstall` (+ `--purge` to delete data). On Windows the same options are PowerShell parameters: `-Repo`, `-Binary`, `-Prefix`, `-DataDir`, `-Port`, `-NoService`, `-Yes`, `-Uninstall`, `-Purge`.
+Installer options: `--repo <git-url>` (clone to `~/.local/share/wa-mcp/src` and build), `--binary <path>` (install a prebuilt binary), `--prefix <dir>`, `--data-dir <dir>`, `--port <n>`, `--no-service`, `--yes` (non-interactive), `--uninstall` (+ `--purge` to delete data). The chosen `--data-dir`/`--port` are remembered (in `~/.config/wa-mcp/defaults.json`, Windows `%APPDATA%\wa-mcp\defaults.json`), so later `wa-mcp` commands and `--uninstall` need no flags. On Windows the same options are PowerShell parameters: `-Repo`, `-Binary`, `-Prefix`, `-DataDir`, `-Port`, `-NoService`, `-Yes`, `-Uninstall`, `-Purge`.
 
 The installer ends with machine-readable lines (used by agents):
 ```
@@ -183,7 +183,7 @@ Run `wa-mcp config [claude-code|claude-desktop|codex|cursor]` for snippets with 
 ```sh
 claude mcp add --transport http --scope user wa-mcp http://127.0.0.1:7777/mcp
 # or stdio (starts on demand, shares the running daemon's session):
-claude mcp add wa-mcp -- /path/to/wa-mcp stdio
+claude mcp add --scope user wa-mcp -- /path/to/wa-mcp stdio
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`)
@@ -257,9 +257,10 @@ wa-mcp serve               daemon (HTTP /mcp + setup page + WhatsApp)
 wa-mcp stdio               MCP over stdio (bridge or standalone)
 wa-mcp status [--json]     connection state
 wa-mcp pair <phone>        pairing-code login
+wa-mcp stop                stop a running server (a service may restart it; use `service uninstall` to disable)
 wa-mcp logout              unlink this device
 wa-mcp config [client]     MCP config snippets (--show-token to print the access token)
-wa-mcp service install|uninstall|status
+wa-mcp service install|uninstall|status   (install saves --data-dir/--port as defaults; uninstall --forget clears them)
 wa-mcp version | help
 ```
 Flags: `--data-dir <dir>`, `--port <n>`, `--host <h>`, `--no-open`, `--token <t>`, `--show-token`, `--json`.

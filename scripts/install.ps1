@@ -114,8 +114,21 @@ if ($Port -ne 0) { $Fwd += @('--port', [string]$Port) }
 # ---------- uninstall ----------
 if ($Uninstall) {
   Info 'Uninstalling wa-mcp'
+  # Prefer what the last install recorded (written by `wa-mcp service install`), so -Prefix/-DataDir need not be repeated.
+  $appData = $env:APPDATA
+  if (-not $appData) { $appData = Join-Path $env:USERPROFILE 'AppData\Roaming' }
+  $defaultsFile = Join-Path $appData 'wa-mcp\defaults.json'
+  $saved = $null
+  if (Test-Path -LiteralPath $defaultsFile) {
+    try { $saved = Get-Content -LiteralPath $defaultsFile -Raw | ConvertFrom-Json } catch { $saved = $null }
+  }
+  if (-not $PSBoundParameters.ContainsKey('Prefix') -and -not (Test-Path -LiteralPath $Bin) -and $saved -and $saved.bin -and (Test-Path -LiteralPath $saved.bin)) {
+    $Bin = [string]$saved.bin
+    $Prefix = Split-Path -Parent $Bin
+  }
   $dataPath = Join-Path $env:USERPROFILE '.wa-mcp'
-  if ($DataDir) { $dataPath = $DataDir } elseif ($env:WA_MCP_DATA_DIR) { $dataPath = $env:WA_MCP_DATA_DIR }
+  if ($DataDir) { $dataPath = $DataDir } elseif ($env:WA_MCP_DATA_DIR) { $dataPath = $env:WA_MCP_DATA_DIR } elseif ($saved -and $saved.data_dir) { $dataPath = [string]$saved.data_dir }
+  $found = Test-Path -LiteralPath $Bin
   if (Test-Path -LiteralPath $Bin) {
     $st = Invoke-Native -Exe $Bin -Arguments @('service', 'status') -Capture
     if ($st.Text -notmatch 'Not installed') {
@@ -130,6 +143,11 @@ if ($Uninstall) {
     Remove-Item -LiteralPath $Bin -Force
     Say "Removed $Bin"
   }
+  if (Test-Path -LiteralPath $defaultsFile) {
+    Remove-Item -LiteralPath $defaultsFile -Force
+    Say "Removed $defaultsFile"
+  }
+  if (-not $found) { Warn "No wa-mcp install found at $Bin (use the same -Prefix you installed with)." }
   if ((Test-Path -LiteralPath $Prefix) -and -not (Get-ChildItem -LiteralPath $Prefix -Force)) {
     Remove-Item -LiteralPath $Prefix -Force
   }

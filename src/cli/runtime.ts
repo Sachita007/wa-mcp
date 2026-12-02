@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { APP_VERSION } from '../config.ts'
+import { APP_VERSION, readInstallDefaults } from '../config.ts'
 
 declare const __WA_MCP_VERSION__: string | undefined
 
@@ -27,7 +27,7 @@ export function selfCommand(opts: { compiled?: boolean; execPath?: string; main?
 	return { command: execPath, args: ['run', resolve(opts.main ?? Bun.main)], compiled }
 }
 
-let customDataDir = !!process.env.WA_MCP_DATA_DIR
+let customDataDir = !!process.env.WA_MCP_DATA_DIR || !!readInstallDefaults().data_dir
 /** Remember that the user chose a non-default data dir (so generated client configs carry it). */
 export function markDataDirCustom() {
 	customDataDir = true

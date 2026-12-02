@@ -55,15 +55,15 @@ test('systemd / launchd / schtasks generation', () => {
 
 test('config snippets: compiled vs dev, token', () => {
 	const compiled = buildSnippets({ url: 'http://127.0.0.1:7777/mcp', self: { command: '/usr/local/bin/wa-mcp', args: [], compiled: true } })
-	expect(compiled.claude_code_http).toBe('claude mcp add --transport http wa-mcp http://127.0.0.1:7777/mcp')
-	expect(compiled.claude_code_stdio).toBe('claude mcp add wa-mcp -- /usr/local/bin/wa-mcp stdio')
+	expect(compiled.claude_code_http).toBe('claude mcp add --transport http --scope user wa-mcp http://127.0.0.1:7777/mcp')
+	expect(compiled.claude_code_stdio).toBe('claude mcp add --scope user wa-mcp -- /usr/local/bin/wa-mcp stdio')
 	expect(JSON.parse(compiled.claude_desktop).mcpServers['wa-mcp']).toEqual({ command: '/usr/local/bin/wa-mcp', args: ['stdio'] })
 	expect(compiled.codex_toml).toContain('[mcp_servers.wa-mcp]')
 	expect(compiled.codex_toml).toContain('args = ["stdio"]')
 	expect(compiled.codex_http_toml).toContain('url = "http://127.0.0.1:7777/mcp"')
 	expect(JSON.parse(compiled.cursor).mcpServers['wa-mcp'].url).toBe('http://127.0.0.1:7777/mcp')
 	const dev = buildSnippets({ url: 'http://h:1/mcp', self: { command: '/usr/bin/bun', args: ['run', '/r/src/index.ts'], compiled: false }, token: 'T', dataDir: '/data' })
-	expect(dev.claude_code_stdio).toBe('claude mcp add wa-mcp -- /usr/bin/bun run /r/src/index.ts stdio --data-dir /data')
+	expect(dev.claude_code_stdio).toBe('claude mcp add --scope user wa-mcp -- /usr/bin/bun run /r/src/index.ts stdio --data-dir /data')
 	expect(dev.claude_code_http).toContain('--header "Authorization: Bearer T"')
 	expect(JSON.parse(dev.cursor).mcpServers['wa-mcp'].headers.Authorization).toBe('Bearer T')
 	expect(dev.codex_http_toml).toContain('http_headers')

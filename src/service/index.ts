@@ -153,7 +153,7 @@ export async function serviceInstall(spec: ServiceSpec): Promise<string> {
 }
 
 /** Stop a daemon that holds the lock for dataDir (Windows has no service manager to do it for us). */
-async function stopRunningDaemon(dataDir: string): Promise<boolean> {
+export async function stopRunningDaemon(dataDir: string): Promise<boolean> {
 	const lock = readLock(dataDir)
 	if (!lock || lock.mode !== 'daemon' || !pidAlive(lock.pid) || lock.pid === process.pid) return false
 	try {

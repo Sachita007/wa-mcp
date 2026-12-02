@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs'
 import QRCode from 'qrcode'
 import { parseArgs, type GlobalFlags } from './cli/args.ts'
 import { appVersion, markDataDirCustom, selfCommand } from './cli/runtime.ts'
-import { DEFAULT_HOST, DEFAULT_PORT, ensureDirs, paths, setDataDir } from './config.ts'
+import { DEFAULT_HOST, DEFAULT_PORT, defaultsFilePath, ensureDirs, paths, removeInstallDefaults, setDataDir, writeInstallDefaults } from './config.ts'
 import { bus } from './events.ts'
 import { acquireLock, liveLock, releaseLock, readLock } from './service/lock.ts'
-import { buildServiceArgv, serviceInstall, serviceStatus, serviceUninstall } from './service/index.ts'
+import { buildServiceArgv, serviceInstall, serviceStatus, serviceUninstall, stopRunningDaemon } from './service/index.ts'
 import { formatSnippets, type Snippets } from './web/snippets.ts'
 
 const HELP = `wa-mcp ${appVersion()} - WhatsApp MCP server
@@ -19,10 +19,12 @@ Commands:
   stdio                  MCP over stdio (bridges to a running daemon, else runs standalone)
   status [--json]        Show connection state (--json: machine-readable)
   pair <phone>           Link with a pairing code instead of a QR (phone with country code)
+  stop                   Stop a running wa-mcp server for this data folder (a service may restart it)
   logout                 Unlink this device from WhatsApp
   config [client]        Print MCP config for: claude-code, claude-desktop, codex, cursor
   service install        Start automatically at login (systemd user unit / LaunchAgent / Windows Startup folder)
-  service uninstall|status
+                         (also remembers --data-dir/--port/--host for later commands)
+  service uninstall [--forget]|status
   version | help
 
 Options:
@@ -70,6 +72,12 @@ async function main() {
 			return runStatus(host, port, f)
 		case 'pair':
 			return runPair(parsed.positionals[0], host, port, f)
+		case 'stop': {
+			const lock = liveLock(paths().dataDir)
+			if (!lock || lock.mode !== 'daemon') return out(`No wa-mcp server is running for ${paths().dataDir}.`)
+			if (!(await stopRunningDaemon(paths().dataDir))) die(`Could not stop pid ${lock.pid}.`)
+			return out(`Stopped wa-mcp (pid ${lock.pid}).`)
+		}
 		case 'logout':
 			return runLogout(host, port, f)
 		case 'config':
@@ -247,11 +255,19 @@ async function runBridge(host: string, port: number, f: GlobalFlags) {
 		await stdio.close().catch(() => {})
 		process.exit(code)
 	}
+	const fail = (msg: unknown, e: unknown) => {
+		err(`wa-mcp bridge: send failed: ${(e as Error).message}`)
+		const id = (msg as { id?: string | number }).id
+		if (id !== undefined) stdio.send({ jsonrpc: '2.0', id, error: { code: -32603, message: `wa-mcp daemon error: ${(e as Error).message}` } }).catch(() => {})
+	}
+	// Forward in order. Until the daemon has issued a session id (reply to `initialize`), wait for each send to
+	// finish before the next, otherwise pipelined messages race ahead without the Mcp-Session-Id header.
+	// Afterwards, only the dispatch is ordered; long tool calls run concurrently.
+	let chain: Promise<void> = Promise.resolve()
 	stdio.onmessage = msg => {
-		http.send(msg).catch(e => {
-			err(`wa-mcp bridge: send failed: ${(e as Error).message}`)
-			const id = (msg as { id?: string | number }).id
-			if (id !== undefined) stdio.send({ jsonrpc: '2.0', id, error: { code: -32603, message: `wa-mcp daemon error: ${(e as Error).message}` } }).catch(() => {})
+		chain = chain.then(() => {
+			const p = http.send(msg).catch(e => fail(msg, e))
+			return http.sessionId ? undefined : p
 		})
 	}
 	http.onmessage = msg => {
@@ -468,9 +484,21 @@ async function runService(sub: string | undefined, f: GlobalFlags) {
 	try {
 		if (sub === 'install') {
 			const dataDir = ensureDirs().dataDir
-			const argv = buildServiceArgv(selfCommand(), dataDir, { port: f.port, host: f.host })
+			const port = f.port ?? DEFAULT_PORT
+			const host = f.host ?? DEFAULT_HOST
+			const argv = buildServiceArgv(selfCommand(), dataDir, { port, host: host === '127.0.0.1' ? undefined : host })
+			// Remember the choices so later `wa-mcp status/pair/config/stdio` (no flags) talk to this install.
+			const self = selfCommand()
+			const file = writeInstallDefaults({ data_dir: dataDir, port, host, ...(self.compiled ? { bin: self.command } : {}) })
 			out(await serviceInstall({ argv, dataDir, path: process.env.PATH }))
-		} else if (sub === 'uninstall') out(await serviceUninstall())
+			out(`Saved defaults (data dir, port) to ${file}`)
+		} else if (sub === 'uninstall') {
+			out(await serviceUninstall())
+			if (f.forget) {
+				removeInstallDefaults()
+				out(`Removed ${defaultsFilePath()}`)
+			}
+		}
 		else if (sub === 'status') out(await serviceStatus())
 		else die('Usage: wa-mcp service install|uninstall|status', 2)
 	} catch (e) {
