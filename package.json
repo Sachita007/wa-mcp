@@ -1,0 +1,30 @@
+{
+  "name": "wa-mcp",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/qrcode": "^1.5.6",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "baileys": "7.0.0",
+    "croner": "^11.0.1",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "version": "0.1.0",
+  "description": "Standalone WhatsApp MCP server (Baileys) with SQLite, mentions, webhooks and AI analysis",
+  "bin": {
+    "wa-mcp": "src/index.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "start": "bun run src/index.ts serve",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "build": "bun run scripts/build.ts"
+  }
+}

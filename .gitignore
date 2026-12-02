@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/
+.wa-mcp/
+*.log
+.env
+.DS_Store
