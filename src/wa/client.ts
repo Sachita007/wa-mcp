@@ -42,6 +42,13 @@ export interface StartOptions {
 const NOT_CONNECTED = 'WhatsApp is not connected. Run wa_connect / open the setup page and scan the QR.'
 const MAX_BACKOFF_MS = 60_000
 
+/**
+ * Browser identity shown in "Linked devices". A *Desktop* identity makes the phone send full chat history.
+ * NOTE: WhatsApp currently rejects Browsers.macOS('Desktop') with 428 before the QR stage, so we use Windows Desktop
+ * and fall back to Baileys' default identity if the preferred one is ever rejected the same way.
+ */
+const PREFERRED_BROWSER = Browsers.windows('Desktop')
+
 function statusCodeOf(err: unknown): number | undefined {
 	return (err as { output?: { statusCode?: number } } | undefined)?.output?.statusCode
 }
@@ -63,6 +70,8 @@ export class WhatsAppClient {
 	private qrSeen = false
 	private qrWaiters: (() => void)[] = []
 	private pairingInFlight: Promise<string> | null = null
+	private useDefaultBrowser = false
+	private registeredAtConnect = false
 	private st: ConnectionStatus = {
 		state: 'idle',
 		qr: null,
@@ -237,7 +246,7 @@ export class WhatsAppClient {
 			...(version ? { version } : {}),
 			auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, baileysLogger) },
 			logger: baileysLogger,
-			browser: Browsers.macOS('Desktop'),
+			...(this.useDefaultBrowser ? {} : { browser: PREFERRED_BROWSER }),
 			syncFullHistory: true,
 			markOnlineOnConnect: false,
 			getMessage: async key => {
@@ -245,6 +254,7 @@ export class WhatsAppClient {
 				return getRawMessage(key.remoteJid, key.id)?.message ?? undefined
 			}
 		})
+		this.registeredAtConnect = !!state.creds.registered
 		this._sock = sock
 		this.wire(sock, gen, saveCreds)
 
@@ -360,6 +370,7 @@ export class WhatsAppClient {
 	private onClose(error: unknown) {
 		const code = statusCodeOf(error)
 		const reason = reasonName(code, error)
+		const sawQr = this.qrSeen // teardownSocket() resets it
 		log.info({ code, reason }, 'connection closed')
 		this.pairingInFlight = null
 		if (code === DisconnectReason.loggedOut) {
@@ -373,6 +384,14 @@ export class WhatsAppClient {
 		this.teardownSocket()
 		if (this.stopped) {
 			this.set({ state: 'closed', qr: null, pairing_code: null, last_disconnect_reason: reason })
+			return
+		}
+		if (code === DisconnectReason.connectionClosed && !sawQr && !this.registeredAtConnect && !this.useDefaultBrowser) {
+			// Rejected before even showing a QR: the browser identity is not accepted. Retry with Baileys' default.
+			log.warn('WhatsApp rejected the Desktop browser identity; retrying with the default identity')
+			this.useDefaultBrowser = true
+			this.set({ state: 'connecting', qr: null, pairing_code: null, last_disconnect_reason: reason })
+			this.scheduleReconnect(true)
 			return
 		}
 		if (code === DisconnectReason.restartRequired) {
