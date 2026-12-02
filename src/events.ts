@@ -31,7 +31,7 @@ export const WEBHOOK_EVENT_NAMES = [
 	'group.updated',
 	'connection.update',
 	'rule.matched', // emitted by the rules engine (src/rules), not on this bus
-	'analysis.completed' // emitted by scheduled AI analyses (src/ai)
+	'analysis.completed' // emitted after every Codex AI analysis, manual or scheduled (src/ai)
 ] as const
 export type WebhookEventName = (typeof WEBHOOK_EVENT_NAMES)[number]
 

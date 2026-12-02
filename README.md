@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/Sachita007/wa-mcp/main/scripts/inst
 - **Mentions**: get everything where you were @mentioned, replied to, or a keyword matched.
 - **Webhooks** with HMAC signatures, retries and a delivery log; **rules** that fire webhooks on mentions or keywords.
 - **AI analysis** (summaries, action items, decisions, sentiment...) through your local **Codex** login, or return the transcript to your MCP client.
-- **Scheduled analyses** (cron) that deliver results to a webhook.
+- **Scheduled analyses** at any interval ("every 15m") or cron time; every analysis, manual or scheduled, is saved and can be sent to a webhook.
 - Works over **HTTP** (one daemon, many clients) or **stdio** (bridges to the daemon automatically).
 - **Start on boot** on Linux (systemd), macOS (LaunchAgent) and Windows (Startup launcher).
 - Outgoing rate limiting to reduce ban risk.
@@ -213,6 +213,8 @@ Every tool that takes a person or chat accepts a **phone number** (`+91987654321
 ## Webhooks
 
 Create webhooks from your AI client (`wa_webhook_create`) or let rules/schedules target them. Each delivery is a JSON POST with headers `X-WA-MCP-Event`, `X-WA-MCP-Delivery` and `X-WA-MCP-Timestamp` and `X-WA-MCP-Signature: sha256=<hex>`, where the signature is `HMAC_SHA256(secret, timestamp + "." + rawBody)`. Failed deliveries are retried with backoff. View them on the setup page or with `wa_webhook_deliveries`.
+
+**AI analysis results** arrive as the `analysis.completed` event after **every** Codex analysis: manual (`wa_analyze_messages`, `wa_find_my_tasks`) and scheduled. Subscribe a webhook with `events: ["analysis.completed"]` (or `["*"]`) to get all of them, or pass `webhook: "<name>"` to an analysis or schedule to send that one only to that webhook. Payload: `{ source: "manual"|"schedule", schedule?, type, chat, range, message_count, analysis_id, result }`.
 
 Verify a signature (Node):
 ```js

@@ -203,6 +203,25 @@ export async function analyzeMessages(input: AnalyzeInput): Promise<AnalyzeOutpu
 	return { provider: 'codex', analysis_id: analysisId, message_count: rows.length, result, chat, range }
 }
 
+// ---------- webhook notification ----------
+/**
+ * Send analysis.completed: to one webhook when given, else to every enabled webhook subscribed to it (or "*").
+ * Client-provider results are not sent (the MCP client does that analysis itself).
+ */
+export function notifyAnalysis(body: Record<string, unknown>, webhook?: string | number | null): number[] {
+	if (webhook !== undefined && webhook !== null && webhook !== '') {
+		const wh = getWebhook(webhook)
+		if (!wh) throw new UserError(`Webhook "${webhook}" not found. Use wa_webhook_list.`)
+		return [enqueueDelivery(wh.id, 'analysis.completed', body)]
+	}
+	return dispatchEvent('analysis.completed', body)
+}
+
+/** Validate a webhook name/id up front (before spending an analysis on it). */
+export function checkWebhook(webhook?: string | number | null) {
+	if (webhook !== undefined && webhook !== null && webhook !== '' && !getWebhook(webhook)) throw new UserError(`Webhook "${webhook}" not found. Use wa_webhook_list.`)
+}
+
 // ---------- my tasks across chats ----------
 export interface MyTasksInput {
 	chatJids?: string[] // default: the most relevant active chats in the range
@@ -541,9 +560,8 @@ async function runSchedule(row: ScheduleRow): Promise<ScheduleRunResult> {
 				}
 			}
 			setStatus(row.id, `ok at ${new Date().toISOString()}`, now * 1000)
-			const body = { schedule: { id: row.id, name: row.name }, type: row.type, range: window, ...payload }
-			if (row.webhook_id) enqueueDelivery(row.webhook_id, 'analysis.completed', body)
-			else dispatchEvent('analysis.completed', body)
+			const body = { source: 'schedule', schedule: { id: row.id, name: row.name }, type: row.type, range: window, ...payload }
+			notifyAnalysis(body, row.webhook_id)
 			return out
 		} catch (err) {
 			const msg = (err as Error).message

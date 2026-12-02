@@ -270,3 +270,15 @@ describe('interval schedules', () => {
 		ai.stopScheduler()
 	})
 })
+
+describe('notifyAnalysis', () => {
+	test('to a named webhook, else to subscribers; unknown webhook rejected', () => {
+		ai.notifyAnalysis({ source: 'manual', result: 1 }, 'hook')
+		expect(enqueued).toEqual([{ id: 5, event: 'analysis.completed', data: { source: 'manual', result: 1 } }])
+		ai.notifyAnalysis({ source: 'manual', result: 2 })
+		expect(dispatched).toEqual([{ event: 'analysis.completed', data: { source: 'manual', result: 2 } }])
+		expect(() => ai.notifyAnalysis({}, 'missing')).toThrow(/not found/)
+		expect(() => ai.checkWebhook('missing')).toThrow(/not found/)
+		expect(() => ai.checkWebhook(undefined)).not.toThrow()
+	})
+})

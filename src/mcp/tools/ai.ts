@@ -6,6 +6,8 @@ import {
 	aiConfig,
 	analyzeMessages,
 	analyzeMyTasks,
+	checkWebhook,
+	notifyAnalysis,
 	cancelCodexLogin,
 	chatStats,
 	codexLoginState,
@@ -93,11 +95,13 @@ export function registerAiTools(server: McpServer) {
 				type: z.enum(ANALYSIS_TYPES).default('summary'),
 				prompt: z.string().optional(),
 				sender: z.string().optional().describe('Only analyze messages from this person.'),
-				provider: z.enum(['codex', 'client']).optional()
+				provider: z.enum(['codex', 'client']).optional(),
+				webhook: idOrName.optional().describe('Send the result to this webhook only (default: every webhook subscribed to analysis.completed)')
 			},
 			hints: { readOnly: false, openWorld: true }
 		},
-		async ({ chat, from, to, type, prompt, sender, provider }) => {
+		async ({ chat, from, to, type, prompt, sender, provider, webhook }) => {
+			checkWebhook(webhook)
 			const ent = resolveChat(chat)
 			const cj = storedChatJid(ent.jid)
 			const out = await analyzeMessages({
@@ -109,6 +113,10 @@ export function registerAiTools(server: McpServer) {
 				senderJid: sender ? storedSenderJid(cj, resolvePerson(sender).jid) : undefined,
 				provider
 			})
+			if (out.provider === 'codex') {
+				const sent = notifyAnalysis({ source: 'manual', type, chat: out.chat, range: out.range, message_count: out.message_count, provider: 'codex', analysis_id: out.analysis_id, result: out.result }, webhook)
+				return { ...out, webhook_deliveries: sent.length }
+			}
 			return out
 		}
 	)
@@ -126,12 +134,14 @@ export function registerAiTools(server: McpServer) {
 				to: z.string().optional(),
 				max_chats: z.number().int().min(1).max(30).default(8),
 				prompt: z.string().optional().describe('Extra instructions, e.g. "only work-related" or "include deadlines this week only"'),
-				provider: z.enum(['codex', 'client']).optional()
+				provider: z.enum(['codex', 'client']).optional(),
+				webhook: idOrName.optional().describe('Send the result to this webhook only (default: every webhook subscribed to analysis.completed)')
 			},
 			hints: { readOnly: false, openWorld: true }
 		},
-		({ chats, from, to, max_chats, prompt, provider }) =>
-			analyzeMyTasks({
+		async ({ chats, from, to, max_chats, prompt, provider, webhook }) => {
+			checkWebhook(webhook)
+			const r = await analyzeMyTasks({
 				chatJids: chats?.map(c => storedChatJid(resolveChat(c).jid)),
 				fromTs: parseFrom(from) ?? nowSec() - 7 * 86400,
 				toTs: parseTo(to) ?? nowSec(),
@@ -139,6 +149,11 @@ export function registerAiTools(server: McpServer) {
 				prompt,
 				provider
 			})
+			const anyCodex = r.per_chat.some(c => 'items' in c)
+			if (!anyCodex) return r
+			const sent = notifyAnalysis({ source: 'manual', type: 'my_tasks', range: r.range, result: r }, webhook)
+			return { ...r, webhook_deliveries: sent.length }
+		}
 	)
 
 	defineTool(
@@ -210,7 +225,7 @@ export function registerAiTools(server: McpServer) {
 		{
 			title: 'Schedule recurring analysis',
 			description:
-				`Run any analysis automatically, at any interval. ${timingHelp} ${windowHelp} Every run is saved in the database (see wa_list_analyses with schedule=...) and sent as an "analysis.completed" webhook event (to \`webhook\` if given, else all subscribed webhooks). Runs with no messages are skipped unless skip_empty=false. For type "my_tasks" the chat may be omitted to sweep all relevant chats. Uses Codex.`,
+				`Run any analysis automatically, at any interval. ${timingHelp} ${windowHelp} Every run is saved in the database (see wa_list_analyses with schedule=...) and sent as an "analysis.completed" webhook event (to \`webhook\` if given, else every webhook subscribed to analysis.completed). Runs with no messages are skipped unless skip_empty=false. For type "my_tasks" the chat may be omitted to sweep all relevant chats. Uses Codex.`,
 			input: {
 				name: z.string().min(1),
 				every: z.string().optional().describe('Interval, e.g. "15m", "2h", "1d"'),
