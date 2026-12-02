@@ -61,6 +61,11 @@ async function capture(cmd: string[], timeoutMs = 10_000): Promise<{ code: numbe
 
 let cache: { at: number; value: CodexStatus } | null = null
 
+/** Forget the cached status (after login/logout). */
+export function invalidateCodexStatus() {
+	cache = null
+}
+
 export async function codexStatus(): Promise<CodexStatus> {
 	if (statusOverride) return statusOverride
 	if (cache && Date.now() - cache.at < 60_000) return cache.value
@@ -134,7 +139,13 @@ export async function runCodex(prompt: string, schema: JsonSchema, opts?: { time
 	try {
 		await writeFile(schemaFile, JSON.stringify(schema))
 		const model = getSetting('ai_model')
-		const args = [bin, 'exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '--color', 'never', '-C', work, '--output-schema', schemaFile, '-o', outFile, ...(model ? ['-m', model] : []), '-']
+		const effort = getSetting('ai_reasoning_effort')
+		const args = [
+			bin, 'exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '--color', 'never', '-C', work, '--output-schema', schemaFile, '-o', outFile,
+			...(model ? ['-m', model] : []),
+			...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
+			'-'
+		]
 		let proc: ReturnType<typeof Bun.spawn>
 		try {
 			proc = Bun.spawn(args, { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', cwd: work })

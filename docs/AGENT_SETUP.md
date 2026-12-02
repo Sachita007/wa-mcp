@@ -171,7 +171,7 @@ Tell the user to restart/reload the client if tools do not appear (Claude Code: 
 ## Step 7: optional configuration
 
 Ask the user before doing these.
-- **AI analysis via Codex:** needs the Codex CLI and a login the user must do interactively: `codex login`. Check: `wa-mcp status --json` shows `codex.available` and `codex.logged_in` true. Without Codex, call `wa_update_settings` with `ai_provider: "client"` so analysis returns the transcript to you.
+- **AI analysis via Codex:** needs the Codex CLI (`npm i -g @openai/codex`) and a ChatGPT sign-in. Easiest: call the MCP tool `wa_codex_login` (or `POST /api/ai/login` with `{"method":"device"}`), relay the returned link and one-time code to the user, then poll `wa_ai_status` until signed in. The setup page has the same button. Check: `wa-mcp status --json` shows `codex.available` and `codex.logged_in` true. Without Codex, call `wa_update_settings` with `ai_provider: "client"` so analysis returns the transcript to you.
 - **Default country code and timezone** (via MCP `wa_update_settings`): e.g. `default_country_code: "91"`, `timezone: "Asia/Kolkata"`. Read current values with `wa_get_settings`. If the service cannot find `codex`, set `codex_path` to its absolute path the same way.
 
 ## Step 8: smoke test (read-only)

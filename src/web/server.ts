@@ -3,7 +3,7 @@ import QRCode from 'qrcode'
 import { appState, isLinked } from '../app.ts'
 import { appVersion, dataDirIsCustom, selfCommand } from '../cli/runtime.ts'
 import { paths } from '../config.ts'
-import { codexStatus } from '../ai/index.ts'
+import { aiConfig, cancelCodexLogin, codexLoginState, codexLogout, codexStatus, invalidateCodexStatus, listCodexModels, startCodexLogin, updateAiConfig } from '../ai/index.ts'
 import { childLogger } from '../logger.ts'
 import { handleMcpRequest } from '../mcp/server.ts'
 import { getInternal, setInternal } from '../settings.ts'
@@ -121,6 +121,31 @@ async function route(req: Request, host: string, port: number): Promise<Response
 	if (t && req.method === 'POST') {
 		const r = await testWebhook(Number(t[1]))
 		return json(r)
+	}
+	// ---- Codex sign-in & AI model ----
+	if (path === '/api/ai' && req.method === 'GET') {
+		if (url.searchParams.has('refresh')) invalidateCodexStatus()
+		const codex = await codexStatus().catch(() => null)
+		let models: unknown = []
+		let models_error: string | null = null
+		if (codex?.path) {
+			try {
+				models = await listCodexModels(url.searchParams.has('refresh'))
+			} catch (e) {
+				models_error = (e as Error).message
+			}
+		}
+		return json({ codex, sign_in: codexLoginState(), config: aiConfig(), models, models_error })
+	}
+	if (path === '/api/ai/login' && req.method === 'POST') {
+		const body = (await req.json().catch(() => ({}))) as { method?: string; cancel?: boolean }
+		if (body.cancel) return json(cancelCodexLogin())
+		return json(await startCodexLogin(body.method === 'browser' ? 'browser' : 'device'))
+	}
+	if (path === '/api/ai/logout' && req.method === 'POST') return json({ message: await codexLogout() })
+	if (path === '/api/ai/config' && req.method === 'POST') {
+		const body = (await req.json().catch(() => ({}))) as { model?: string | null; reasoning_effort?: string | null; provider?: 'codex' | 'client' }
+		return json(await updateAiConfig({ model: body.model, reasoning_effort: body.reasoning_effort, provider: body.provider }))
 	}
 	if (path === '/api/config-snippets' && req.method === 'GET') {
 		return json({ url: `http://${urlHost(host)}:${port}/mcp`, token_required: need, snippets: snippetsFor(host, port) })

@@ -175,3 +175,30 @@ describe('schedules', () => {
 		ai.stopScheduler()
 	})
 })
+
+describe('my_tasks', () => {
+	test('prompt names me; sweep ranks mentioned chats first and collects open items', async () => {
+		const { setInternal } = await import('../src/settings.ts')
+		setInternal('me', { jid: '919999999999@s.whatsapp.net', lid: null, phone: '919999999999', name: 'Sam' })
+		setSetting('mention_keywords', ['sammy'])
+		addMsgs(5) // CHAT: busier, no mentions
+		database.query("INSERT INTO messages (id, chat_jid, sender_jid, sender_name, from_me, timestamp, type, text, created_at) VALUES ('q1','2@g.us','a@s.whatsapp.net','A',0,1500,'text','@Sam can you send the deck?',0)").run()
+		database.query("INSERT INTO mentions (chat_jid, message_id, sender_jid, kind, timestamp) VALUES ('2@g.us','q1','a@s.whatsapp.net','mention',1500)").run()
+		expect(ai.activeChatsForMe(0, 99999, 10)).toEqual(['2@g.us', CHAT])
+		const prompts: string[] = []
+		ai.__setCodexRunnerForTests(async prompt => {
+			prompts.push(prompt)
+			return prompt.includes('send the deck')
+				? { items: [{ task: 'Send the deck', kind: 'asked_of_me', requested_by: 'A', due: null, source_time: null, quote: 'can you send the deck?', status: 'open' }, { task: 'Old', kind: 'i_promised', requested_by: null, due: null, source_time: null, quote: 'x', status: 'done' }] }
+				: { items: [] }
+		})
+		const r = await ai.analyzeMyTasks({ fromTs: 0, toTs: 99999 })
+		expect(r.chats_analyzed).toBe(2)
+		expect(r.open_items).toEqual([expect.objectContaining({ chat: 'Chat 2@g.us', task: 'Send the deck' })])
+		expect(prompts[0]).toContain('My name: Sam.')
+		expect(prompts[0]).toContain('+919999999999')
+		expect(prompts[0]).toContain('sammy')
+		database.run('DELETE FROM mentions')
+		setSetting('mention_keywords', [])
+	})
+})

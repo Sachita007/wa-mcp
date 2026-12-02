@@ -23,6 +23,8 @@ export interface Settings {
 	ai_provider: 'codex' | 'client'
 	/** Optional model override for codex (-m). null = codex default. */
 	ai_model: string | null
+	/** Codex reasoning effort (low|medium|high|xhigh|max|...). null = the model's default. */
+	ai_reasoning_effort: string | null
 	/** Path to the codex binary. null = find "codex" on PATH. */
 	codex_path: string | null
 	/** Max outgoing messages per minute (ban protection). */
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	mention_keywords: [],
 	ai_provider: 'codex',
 	ai_model: null,
+	ai_reasoning_effort: null,
 	codex_path: null,
 	send_rate_per_minute: 20,
 	fuzzy_send: false

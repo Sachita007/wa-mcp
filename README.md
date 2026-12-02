@@ -232,7 +232,25 @@ def verify(raw_body: bytes, timestamp: str, header: str, secret: str) -> bool:
 
 ## AI analysis with Codex
 
-Install the [Codex CLI](https://github.com/openai/codex) and run `codex login` once. wa-mcp then runs `codex exec` locally for `wa_analyze_messages` and scheduled analyses, using your subscription (no API keys stored here). Without Codex, set `ai_provider` to `client` and the tool returns the transcript for your MCP client's model to analyse. The setup page shows Codex status.
+wa-mcp runs analyses with the [Codex CLI](https://github.com/openai/codex) (`npm i -g @openai/codex`) on your **ChatGPT subscription**: no API key, nothing stored by wa-mcp.
+
+**Sign in** from the setup page (`http://127.0.0.1:7777/` → *AI analysis* → **Sign in with ChatGPT**): it shows a link and a one-time code; open the link on any device, sign in, enter the code. (Same as `codex login --device-auth`. "Sign in with a browser on this computer" uses the normal `codex login` flow.) From an MCP client: `wa_codex_login`, then `wa_ai_status`.
+
+**Model and reasoning:** pick them on the setup page (the list comes from your Codex account), or with `wa_ai_models` / `wa_set_ai_model`. Default = Codex's default.
+
+**What to analyse** is chosen per call: which chat (group/person by name or number), time range, optional sender, and the type:
+
+| type | finds |
+|---|---|
+| `summary` | what was discussed, key points |
+| `action_items` | all tasks with owner, due date, status |
+| `my_tasks` | what others are waiting on **you** for: requests to you, your promises, unanswered questions to you |
+| `decisions`, `open_questions`, `topics`, `sentiment`, `per_person` | as named |
+| `custom` | anything you ask in `prompt` |
+
+`wa_find_my_tasks` sweeps several chats at once (default: the most active chats where you were mentioned, last 7 days) and returns one list of open items. Add `mention_keywords` (e.g. your nickname) so it recognises you. Schedules (`wa_schedule_create`) run any type on a cron and post the result to a webhook, e.g. "every morning at 9, my_tasks for the Work group".
+
+Without Codex, set `ai_provider` to `client`: the tools return the transcript and your MCP client's own model does the analysis.
 
 ## Tools
 
@@ -246,7 +264,7 @@ Install the [Codex CLI](https://github.com/openai/codex) and run `codex login` o
 | Groups | `wa_list_groups`, `wa_find_group`, `wa_get_group`, `wa_group_create`, `wa_group_participants`, `wa_group_update`, `wa_group_invite_link`, `wa_group_leave` |
 | Webhooks | `wa_webhook_create`, `wa_webhook_list`, `wa_webhook_update`, `wa_webhook_delete`, `wa_webhook_test`, `wa_webhook_deliveries`, `wa_webhook_retry` |
 | Rules | `wa_rule_create`, `wa_rule_list`, `wa_rule_update`, `wa_rule_delete` |
-| AI | `wa_analyze_messages`, `wa_get_analysis`, `wa_list_analyses`, `wa_schedule_create`, `wa_schedule_list`, `wa_schedule_run`, `wa_schedule_delete` |
+| AI | `wa_analyze_messages`, `wa_find_my_tasks`, `wa_ai_status`, `wa_codex_login`, `wa_codex_logout`, `wa_ai_models`, `wa_set_ai_model`, `wa_get_analysis`, `wa_list_analyses`, `wa_schedule_create`, `wa_schedule_list`, `wa_schedule_run`, `wa_schedule_delete` |
 | Settings | `wa_get_settings`, `wa_update_settings` |
 
 ## Commands
@@ -278,7 +296,7 @@ Environment variables:
 | `WA_MCP_REQUIRE_TOKEN` | unset | `1` = require the access token even on loopback |
 | `WA_MCP_TOKEN` | generated | override the access token |
 
-Settings (change with `wa_update_settings`): `default_country_code`, `timezone`, `media_auto_download`, `media_max_mb`, `retention_days` (hourly pruning of old messages), `store_raw`, `mention_keywords`, `ai_provider`, `ai_model`, `codex_path`, `send_rate_per_minute`, `fuzzy_send`.
+Settings (change with `wa_update_settings`): `default_country_code`, `timezone`, `media_auto_download`, `media_max_mb`, `retention_days` (hourly pruning of old messages), `store_raw`, `mention_keywords`, `ai_provider`, `ai_model`, `ai_reasoning_effort`, `codex_path`, `send_rate_per_minute`, `fuzzy_send`.
 
 **Security.** By default the server listens on `127.0.0.1` only, rejects requests with foreign `Host`/`Origin` headers (DNS-rebinding protection), and needs no token. If you bind to another address (`--host 0.0.0.0`) or set `WA_MCP_REQUIRE_TOKEN=1`, `/mcp` and `/api/*` require `Authorization: Bearer <token>` (a random token is generated on first run: `wa-mcp config --show-token`). Anyone who can call the MCP endpoint can read and send your messages, so keep it private.
 

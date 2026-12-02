@@ -24,6 +24,19 @@ export const SCHEMAS: Record<AnalysisType, JsonSchema> = {
 	}),
 	topics: obj({ topics: arr(obj({ topic: str, summary: str, message_count_estimate: int, participants: arr(str) })) }),
 	per_person: obj({ people: arr(obj({ name: str, number: strNull, message_count: int, summary: str, key_contributions: arr(str) })) }),
+	my_tasks: obj({
+		items: arr(
+			obj({
+				task: str,
+				kind: { type: 'string', enum: ['asked_of_me', 'i_promised', 'question_for_me', 'waiting_on_me'] },
+				requested_by: strNull,
+				due: strNull,
+				source_time: strNull,
+				quote: str,
+				status: { type: 'string', enum: ['open', 'done', 'unclear'] }
+			})
+		)
+	}),
 	custom: obj({ answer: str, details: arr(str) })
 }
 
@@ -38,6 +51,8 @@ export const INSTRUCTIONS: Record<AnalysisType, string> = {
 	sentiment: 'Analyze sentiment and tone. Give an overall description, an overall score from -1 (very negative) to 1 (very positive), per-person sentiment with a short note, and notable moments (conflicts, enthusiasm, tension).',
 	topics: 'Identify the distinct topics discussed. For each: a short topic title, a one or two sentence summary, an estimate of how many messages relate to it, and the participants involved.',
 	per_person: 'For each participant: their name, phone number if visible (or null), approximate message count, a short summary of what they talked about, and their key contributions.',
+	my_tasks:
+		'Find everything that depends on ME (the account owner; my own messages are shown as "You"): tasks or favours others asked me to do (asked_of_me), things I promised or agreed to do (i_promised), questions addressed to me that I have not answered (question_for_me), and anything else where others are waiting on me (waiting_on_me, e.g. approvals, payments, files, decisions). Count it as addressed to me when I am @mentioned, named, replied to, or it is clearly directed at me. For each: the task in a short imperative sentence, the kind, who is asking (or null), due date/time if stated (or null), the timestamp of the source message (or null), a short quote of the source message, and status: done if I clearly did or answered it later in the conversation, else open (or unclear). Ignore tasks that belong to other people.',
 	custom: 'Answer the user\'s request about the conversation (see additional instructions). Give a direct answer and supporting details as a list.'
 }
 
@@ -49,5 +64,6 @@ export const SHAPE_PROSE: Record<AnalysisType, string> = {
 	sentiment: '{ "overall": string, "score": number (-1..1), "by_person": [{ "name", "sentiment", "note" }], "notable_moments": string[] }',
 	topics: '{ "topics": [{ "topic", "summary", "message_count_estimate": number, "participants": string[] }] }',
 	per_person: '{ "people": [{ "name", "number" | null, "message_count": number, "summary", "key_contributions": string[] }] }',
+	my_tasks: '{ "items": [{ "task", "kind": "asked_of_me"|"i_promised"|"question_for_me"|"waiting_on_me", "requested_by" | null, "due" | null, "source_time" | null, "quote", "status": "open"|"done"|"unclear" }] }',
 	custom: '{ "answer": string, "details": string[] }'
 }

@@ -2,7 +2,7 @@ import { Cron } from 'croner'
 import { db, nowMs } from '../db/index.ts'
 import { childLogger } from '../logger.ts'
 import { describeChat, formatTime, formatTranscript } from '../resolve/index.ts'
-import { getSetting } from '../settings.ts'
+import { getInternal, getSetting } from '../settings.ts'
 import type { AnalysisRow, MessageRow, ScheduleRow } from '../types.ts'
 import { UserError } from '../types.ts'
 import { dispatchEvent, enqueueDelivery, getWebhook } from '../webhooks/index.ts'
@@ -11,9 +11,10 @@ import { INSTRUCTIONS, PARTIAL_SCHEMA, SCHEMAS, SHAPE_PROSE } from './schemas.ts
 
 const log = childLogger('ai')
 
-export { __setCodexRunnerForTests, __setCodexStatusForTests, codexStatus, runCodex } from './codex.ts'
+export { __setCodexRunnerForTests, __setCodexStatusForTests, codexStatus, invalidateCodexStatus, runCodex } from './codex.ts'
+export { aiConfig, cancelCodexLogin, codexLoginState, codexLogout, listCodexModels, startCodexLogin, updateAiConfig, type CodexLoginMethod, type CodexModel } from './codex-auth.ts'
 
-export const ANALYSIS_TYPES = ['summary', 'action_items', 'decisions', 'open_questions', 'sentiment', 'topics', 'per_person', 'custom'] as const
+export const ANALYSIS_TYPES = ['summary', 'action_items', 'decisions', 'open_questions', 'sentiment', 'topics', 'per_person', 'my_tasks', 'custom'] as const
 export type AnalysisType = (typeof ANALYSIS_TYPES)[number]
 
 export interface AnalyzeInput {
@@ -45,9 +46,21 @@ export const SINGLE_CALL_MAX_CHARS = 60_000
 export const CHUNK_CHARS = 50_000
 
 // ---------- prompt building ----------
+/** Describe the account owner so the model can tell what is addressed to them. */
+export function whoAmI(): string {
+	const me = getInternal<{ name: string | null; phone: string | null; jid: string } | null>('me', null)
+	const keywords = getSetting('mention_keywords')
+	const bits = ['Who I am: my messages appear as "You".']
+	if (me?.name) bits.push(`My name: ${me.name}.`)
+	const phone = me?.phone ?? (me?.jid ? me.jid.split('@')[0]!.split(':')[0] : null)
+	if (phone) bits.push(`My number: +${phone.replace(/\D/g, '')}.`)
+	if (keywords.length) bits.push(`People may also call me: ${keywords.join(', ')}.`)
+	return bits.join(' ')
+}
 function instructionFor(type: AnalysisType, prompt?: string): string {
 	if (type === 'custom' && !prompt?.trim()) throw new UserError('A custom analysis needs a prompt describing what to analyze.')
 	let s = INSTRUCTIONS[type]
+	if (type === 'my_tasks') s += `\n\n${whoAmI()}`
 	if (prompt?.trim()) s += `\n\nAdditional instructions from the user: ${prompt.trim()}`
 	return s
 }
@@ -187,6 +200,63 @@ export async function analyzeMessages(input: AnalyzeInput): Promise<AnalyzeOutpu
 		analysisId = Number(r.lastInsertRowid)
 	}
 	return { provider: 'codex', analysis_id: analysisId, message_count: rows.length, result, chat, range }
+}
+
+// ---------- my tasks across chats ----------
+export interface MyTasksInput {
+	chatJids?: string[] // default: the most relevant active chats in the range
+	fromTs: number
+	toTs: number
+	maxChats?: number // default 8
+	prompt?: string
+	provider?: 'codex' | 'client'
+}
+
+/** Chats active in the range, ones where I was mentioned/replied to first, then by activity. */
+export function activeChatsForMe(fromTs: number, toTs: number, limit: number): string[] {
+	const rows = db()
+		.query(
+			`SELECT m.chat_jid AS jid, COUNT(*) AS n,
+			        (SELECT COUNT(*) FROM mentions x WHERE x.chat_jid = m.chat_jid AND x.timestamp BETWEEN ? AND ?) AS mine
+			   FROM messages m
+			  WHERE m.timestamp BETWEEN ? AND ? AND m.deleted = 0 AND m.chat_jid NOT LIKE '%@broadcast' AND m.chat_jid NOT LIKE '%@newsletter'
+			  GROUP BY m.chat_jid
+			  ORDER BY mine DESC, n DESC
+			  LIMIT ?`
+		)
+		.all(fromTs, toTs, fromTs, toTs, limit) as { jid: string; n: number; mine: number }[]
+	return rows.map(r => r.jid)
+}
+
+export async function analyzeMyTasks(input: MyTasksInput) {
+	const maxChats = Math.max(1, Math.min(input.maxChats ?? 8, 30))
+	const chatJids = input.chatJids?.length ? input.chatJids.slice(0, maxChats) : activeChatsForMe(input.fromTs, input.toTs, maxChats)
+	if (!chatJids.length) throw new UserError('No messages in that time range. Try a wider range.')
+	const results = await mapLimit(chatJids, 2, async chatJid => {
+		try {
+			return { chatJid, out: await analyzeMessages({ chatJid, fromTs: input.fromTs, toTs: input.toTs, type: 'my_tasks', prompt: input.prompt, provider: input.provider }) }
+		} catch (e) {
+			return { chatJid, error: (e as Error).message }
+		}
+	})
+	const open: unknown[] = []
+	const per_chat = results.map(r => {
+		const chat = describeChat(r.chatJid).name
+		if ('error' in r) return { chat, error: r.error }
+		const o = r.out
+		if (o.provider === 'codex') {
+			const items = ((o.result as { items?: { status?: string }[] })?.items ?? []).map(i => ({ chat, ...i }))
+			open.push(...items.filter(i => i.status !== 'done'))
+			return { chat, analysis_id: o.analysis_id, message_count: o.message_count, items }
+		}
+		return o
+	})
+	return {
+		range: { from: formatTime(input.fromTs), to: formatTime(input.toTs) },
+		chats_analyzed: chatJids.length,
+		open_items: open,
+		per_chat
+	}
 }
 
 export function getAnalysis(id: number): AnalysisRow | null {

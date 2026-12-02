@@ -31,6 +31,7 @@ const SettingsPatch = z
 		mention_keywords: z.array(z.string().min(1)),
 		ai_provider: z.enum(['codex', 'client']),
 		ai_model: z.string().min(1).nullable(),
+		ai_reasoning_effort: z.string().regex(/^[a-z]+$/, 'e.g. "low", "medium", "high"').nullable(),
 		codex_path: z.string().min(1).nullable(),
 		send_rate_per_minute: z.number().int().min(1).max(120),
 		fuzzy_send: z.boolean()
@@ -70,7 +71,7 @@ export function registerAdminTools(server: McpServer) {
 		{
 			title: 'Update settings',
 			description:
-				'Change settings; pass only the keys to change in `settings`. Keys: default_country_code ("91" or null), timezone (IANA e.g. "Asia/Kolkata" or null), media_auto_download ({image,video,audio,document,sticker}: booleans, merged), media_max_mb, retention_days (0 = keep forever), store_raw, mention_keywords (string[]), ai_provider (codex|client), ai_model, codex_path, send_rate_per_minute (1-120), fuzzy_send (allow partial name matches when sending). Returns the full settings after the change.',
+				'Change settings; pass only the keys to change in `settings`. Keys: default_country_code ("91" or null), timezone (IANA e.g. "Asia/Kolkata" or null), media_auto_download ({image,video,audio,document,sticker}: booleans, merged), media_max_mb, retention_days (0 = keep forever), store_raw, mention_keywords (string[]), ai_provider (codex|client), ai_model (see wa_ai_models), ai_reasoning_effort (low|medium|high|... or null), codex_path, send_rate_per_minute (1-120), fuzzy_send (allow partial name matches when sending). Returns the full settings after the change.',
 			input: { settings: z.record(z.string(), z.unknown()).describe('Partial settings object, e.g. {"timezone":"Asia/Kolkata","mention_keywords":["sam"]}') },
 			hints: { idempotent: true }
 		},

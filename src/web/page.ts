@@ -20,7 +20,11 @@ h2{font-size:15px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.04em;
 .pill.ok{background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc)}
 .pill.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
 .pill.err{background:color-mix(in srgb,var(--err) 18%,transparent);color:var(--err)}
-button,input{font:inherit}
+button,input,select{font:inherit}
+select{background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:9px;padding:7px 8px;max-width:100%}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut);min-width:0}
+a{color:var(--acc)}
+.steps{margin:6px 0 10px;padding-left:20px}.steps li{margin:4px 0}
 button{background:var(--acc);color:var(--accfg);border:0;border-radius:9px;padding:8px 14px;font-weight:600;cursor:pointer}
 button.sec{background:var(--code);color:var(--fg)}
 button.danger{background:var(--err);color:#fff}
@@ -75,7 +79,31 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
 
 <div class="card">
   <h2>AI analysis (Codex)</h2>
-  <div id="codex" class="mut">Checking&hellip;</div>
+  <div class="row"><span id="cxstate" class="pill">Checking</span><span id="cxinfo" class="mut"></span></div>
+  <div id="cxmsg" class="mut hide" style="margin-top:8px"></div>
+  <div id="cxlogin" class="hide" style="margin-top:12px">
+    <p class="mut" style="margin:0 0 10px">Sign in with your ChatGPT plan (Plus, Pro, Business&hellip;). wa-mcp runs analyses with Codex on your subscription; no API key needed.</p>
+    <div class="row"><button id="cxdev">Sign in with ChatGPT</button><button id="cxbrow" class="sec">Sign in with a browser on this computer</button></div>
+  </div>
+  <div id="cxpend" class="hide" style="margin-top:12px">
+    <div id="cxpdev">
+      <ol class="steps">
+        <li>Open <a id="cxurl" target="_blank" rel="noopener noreferrer"></a> (any device) and sign in to ChatGPT.</li>
+        <li>Enter this code: <span class="code" id="cxcode" style="font-size:22px"></span> <button id="cxcopy" class="sec" style="padding:4px 10px">Copy</button></li>
+      </ol>
+    </div>
+    <div id="cxpbrow"><p style="margin:0 0 8px"><a id="cxburl" target="_blank" rel="noopener noreferrer">Open the ChatGPT sign-in page</a> <span class="mut">(must be on the computer running wa-mcp)</span></p></div>
+    <div class="row"><span class="mut">Waiting for you to finish signing in&hellip;</span><button id="cxcancel" class="sec">Cancel</button></div>
+  </div>
+  <div id="cxcfg" class="hide" style="margin-top:14px">
+    <div class="row" style="align-items:flex-end">
+      <label class="f">Model<select id="cxmodel"></select></label>
+      <label class="f">Reasoning<select id="cxeffort"></select></label>
+      <label class="f">Run analyses with<select id="cxprov"><option value="codex">Codex (this machine)</option><option value="client">My AI client</option></select></label>
+    </div>
+    <div id="cxdesc" class="mut" style="margin-top:6px"></div>
+    <div class="row" style="margin-top:12px"><button id="cxout" class="sec">Sign out of Codex</button><button id="cxref" class="sec">Refresh</button></div>
+  </div>
 </div>
 
 <div class="card">
@@ -120,12 +148,79 @@ function render(s){
   if(st==='qr'&&c.qr_id!==lastQr){lastQr=c.qr_id;$('qrbox').innerHTML='<img alt="QR" style="width:100%;height:100%" src="">';fetchQr()}
   if(st!=='qr'&&lastQr){lastQr='';$('qrbox').innerHTML='<div class="mut" style="padding:90px 0;text-align:center">'+(st==='pairing'?'Using pairing code':'Waiting for QR&hellip;')+'</div>'}
   if(c.pairing_code){$('pairing').className='';$('paircode').textContent=c.pairing_code}else $('pairing').className='hide';
-  var x=s.codex;
-  if(!x)$('codex').textContent='unknown';
-  else if(!x.available)$('codex').innerHTML='<span class="pill warn">Not installed</span> '+esc(x.detail||'')+' AI analysis tools fall back to returning the transcript to your client.';
-  else if(x.logged_in===false)$('codex').innerHTML='<span class="pill warn">Not logged in</span> Run <code>codex login</code> in a terminal to enable AI analysis. ('+esc(x.version||'')+')';
-  else $('codex').innerHTML='<span class="pill ok">Ready</span> '+esc(x.version||'')+' '+esc(x.logged_in?'(logged in)':'');
 }
+var ai=null,aiTimer=null,modelsKey='',wasPending=false;
+function show(id,on){$(id).className=$(id).className.replace(/ ?hide/g,'')+(on?'':' hide')}
+function loadAi(refresh){
+  json('/api/ai'+(refresh?'?refresh=1':'')).then(renderAi).catch(function(e){$('cxstate').textContent='Error';$('cxinfo').textContent=e.message});
+}
+function renderAi(a){
+  ai=a;var x=a.codex,si=a.sign_in||{},pending=si.state==='pending';
+  if(wasPending&&si.state==='success'){toast('Signed in to Codex');modelsKey=''}
+  wasPending=pending;
+  var signed=x&&x.path&&x.logged_in!==false;
+  if(!x||!x.path){$('cxstate').textContent='Codex not installed';$('cxstate').className='pill warn';$('cxinfo').innerHTML='Install it with <code>npm i -g @openai/codex</code>, then reload. Until then your AI client does the analysis.'}
+  else if(!signed){$('cxstate').textContent='Not signed in';$('cxstate').className='pill warn';$('cxinfo').textContent=x.version||''}
+  else{$('cxstate').textContent='Signed in';$('cxstate').className='pill ok';$('cxinfo').textContent=(x.detail||'')+(x.version?' \u00b7 '+x.version:'')}
+  show('cxlogin',!!(x&&x.path)&&!signed&&!pending);
+  show('cxpend',pending);
+  if(pending){
+    var dev=si.method==='device';show('cxpdev',dev);show('cxpbrow',!dev);
+    if(dev){$('cxurl').href=si.url||'#';$('cxurl').textContent=si.url||'';$('cxcode').textContent=si.code||''}
+    else $('cxburl').href=si.url||'#';
+  }
+  var m=si.state==='failed'||si.state==='cancelled'?si.message:'';
+  $('cxmsg').textContent=m||'';show('cxmsg',!!m);
+  show('cxcfg',!!signed&&!pending);
+  if(signed)renderModels(a);
+  clearTimeout(aiTimer);if(pending)aiTimer=setTimeout(function(){loadAi(false)},3000);
+}
+function renderModels(a){
+  var models=a.models||[],c=a.config||{};
+  var key=JSON.stringify([models.map(function(m){return m.slug}),c]);
+  if(key===modelsKey)return;modelsKey=key;
+  var sel=$('cxmodel');sel.innerHTML='';
+  var def=document.createElement('option');def.value='';def.textContent='Codex default';sel.appendChild(def);
+  var known=false;
+  models.forEach(function(m){var o=document.createElement('option');o.value=m.slug;o.textContent=m.name;if(m.slug===c.model)known=true;sel.appendChild(o)});
+  if(c.model&&!known){var o=document.createElement('option');o.value=c.model;o.textContent=c.model;sel.appendChild(o)}
+  sel.value=c.model||'';
+  $('cxprov').value=c.provider||'codex';
+  renderEffort();
+  if(a.models_error){$('cxdesc').textContent='Could not load models: '+a.models_error}
+}
+function currentModel(){var v=$('cxmodel').value;return (ai&&ai.models||[]).filter(function(m){return m.slug===v})[0]||null}
+function renderEffort(){
+  var m=currentModel(),c=(ai&&ai.config)||{},sel=$('cxeffort');sel.innerHTML='';
+  var levels=m?m.reasoning_levels:['low','medium','high','xhigh'];
+  var d=document.createElement('option');d.value='';d.textContent='Default'+(m&&m.default_reasoning?' ('+m.default_reasoning+')':'');sel.appendChild(d);
+  levels.forEach(function(l){var o=document.createElement('option');o.value=l;o.textContent=l;sel.appendChild(o)});
+  sel.value=levels.indexOf(c.reasoning_effort)>=0?c.reasoning_effort:'';
+  $('cxdesc').textContent=m&&m.description?m.description:'';
+}
+function saveAi(patch){
+  json('/api/ai/config',{method:'POST',body:patch}).then(function(c){ai.config=c;modelsKey='';renderModels(ai);toast('Saved')}).catch(function(e){toast(e.message);modelsKey='';renderModels(ai)});
+}
+$('cxmodel').onchange=function(){renderEffort();saveAi({model:$('cxmodel').value||null,reasoning_effort:$('cxeffort').value||null})};
+$('cxeffort').onchange=function(){saveAi({reasoning_effort:$('cxeffort').value||null})};
+$('cxprov').onchange=function(){saveAi({provider:$('cxprov').value})};
+function startLogin(method){
+  var b=method==='device'?$('cxdev'):$('cxbrow');b.disabled=true;
+  json('/api/ai/login',{method:'POST',body:{method:method}}).then(function(s){
+    loadAi(false);
+    if(method==='browser'&&s.url)window.open(s.url,'_blank','noopener');
+  }).catch(function(e){toast(e.message)}).then(function(){b.disabled=false});
+}
+$('cxdev').onclick=function(){startLogin('device')};
+$('cxbrow').onclick=function(){startLogin('browser')};
+$('cxcancel').onclick=function(){json('/api/ai/login',{method:'POST',body:{cancel:true}}).then(function(){loadAi(false)}).catch(function(e){toast(e.message)})};
+$('cxcopy').onclick=function(){copyBtn($('cxcode').textContent)()};
+$('cxout').onclick=function(){
+  if(!confirm('Sign out of Codex on this computer? (This also signs out the codex CLI.)'))return;
+  json('/api/ai/logout',{method:'POST'}).then(function(){toast('Signed out');modelsKey='';loadAi(true)}).catch(function(e){toast(e.message)});
+};
+$('cxref').onclick=function(){modelsKey='';loadAi(true)};
+
 function fetchQr(){
   api('/api/qr.svg').then(function(r){return r.ok?r.text():null}).then(function(svg){
     if(svg){var b=$('qrbox');b.innerHTML=svg}
@@ -182,7 +277,7 @@ $('logout').onclick=function(){
   json('/api/logout',{method:'POST'}).then(function(){toast('Logged out')}).catch(function(e){toast(e.message)});
 };
 $('tokbtn').onclick=function(){token=$('tok').value.trim();try{localStorage.setItem('wa_mcp_token',token)}catch(e){}snipsLoaded=false;loadSnips();loadHooks()};
-poll();loadSnips();loadHooks();setInterval(loadHooks,10000);
+poll();loadSnips();loadHooks();loadAi(false);setInterval(loadHooks,10000);
 })();
 </script>
 </body>
