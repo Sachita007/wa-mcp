@@ -8,8 +8,19 @@ Built on [Baileys](https://github.com/WhiskeySockets/Baileys) (WhatsApp Web mult
 >
 > Copy-paste prompt:
 > ```
-> Install wa-mcp on this machine by following <REPO_URL>/blob/main/docs/AGENT_SETUP.md
+> Install wa-mcp on this machine by following https://github.com/Sachita007/wa-mcp/blob/main/docs/AGENT_SETUP.md
 > ```
+
+**Or install it yourself in one line** (needs `git`; Bun is installed automatically):
+
+```sh
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/Sachita007/wa-mcp/main/scripts/install.sh | bash -s -- --repo https://github.com/Sachita007/wa-mcp --yes
+```
+```powershell
+# Windows (PowerShell)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Sachita007/wa-mcp/main/scripts/install.ps1))) -Repo https://github.com/Sachita007/wa-mcp -Yes
+```
 
 ## Features
 
@@ -27,7 +38,7 @@ Built on [Baileys](https://github.com/WhiskeySockets/Baileys) (WhatsApp Web mult
 
 ## Install
 
-One command per OS, run from a clone of this repo. The installer builds the binary, adds it to your `PATH`, sets up start-on-boot and waits until the server answers. Replace `<REPO_URL>` with the git URL of this repository.
+One command per OS, run from a clone of this repo. The installer builds the binary, adds it to your `PATH`, sets up start-on-boot and waits until the server answers.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -48,7 +59,7 @@ WA_MCP_LINKED=true|false  WA_MCP_SERVICE=installed|skipped|failed
 ### Linux
 
 ```sh
-git clone <REPO_URL> ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
+git clone https://github.com/Sachita007/wa-mcp ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
 ./scripts/install.sh
 ```
 What happens: stops any running instance, builds `wa-mcp`, installs it to `~/.local/bin`, adds that to `PATH`, runs `wa-mcp service install` (systemd user unit, enabled and started, plus `loginctl enable-linger`), waits for `http://127.0.0.1:7777/health`, prints your client config.
@@ -73,7 +84,7 @@ Where things live:
 ### macOS
 
 ```sh
-git clone <REPO_URL> ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
+git clone https://github.com/Sachita007/wa-mcp ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
 ./scripts/install.sh
 ```
 What happens: same as Linux, plus the installer removes the quarantine attribute and ad-hoc codesigns the binary (required on Apple Silicon, otherwise the process is `killed: 9`). The service is a LaunchAgent.
@@ -97,7 +108,7 @@ Add `~/.local/bin` to `PATH` if your shell was already open (`exec zsh`).
 
 PowerShell (no admin needed):
 ```powershell
-git clone <REPO_URL> $env:LOCALAPPDATA\wa-mcp\src
+git clone https://github.com/Sachita007/wa-mcp $env:LOCALAPPDATA\wa-mcp\src
 cd $env:LOCALAPPDATA\wa-mcp\src
 Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\install.ps1

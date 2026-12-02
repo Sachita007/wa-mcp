@@ -2,7 +2,7 @@
 
 You are an AI coding agent. Follow this file to install `wa-mcp` (WhatsApp MCP server, one executable) on the user's machine, make it start on boot, link WhatsApp, and register it with your own MCP client. The only human step is scanning a QR code (or typing a pairing code on the phone).
 
-> **`<REPO_URL>`** below means the git URL of the repository that contains this file (the link the user gave you, without `/blob/main/docs/AGENT_SETUP.md`). If you are already inside a checkout, run `git remote get-url origin` and skip cloning.
+> Repository: **https://github.com/Sachita007/wa-mcp** (if you are already inside a checkout of it, skip cloning).
 
 ## Rules
 
@@ -42,14 +42,14 @@ Already in a checkout of the repo? Use it. Otherwise:
 
 Linux / macOS:
 ```sh
-git clone <REPO_URL> ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
+git clone https://github.com/Sachita007/wa-mcp ~/.local/share/wa-mcp/src && cd ~/.local/share/wa-mcp/src
 ```
 Windows:
 ```powershell
-git clone <REPO_URL> $env:LOCALAPPDATA\wa-mcp\src
+git clone https://github.com/Sachita007/wa-mcp $env:LOCALAPPDATA\wa-mcp\src
 cd $env:LOCALAPPDATA\wa-mcp\src
 ```
-(If the directory exists: `git -C <dir> pull`.) Alternatively skip this step and let the installer clone: `./scripts/install.sh --repo <REPO_URL> --yes`.
+(If the directory exists: `git -C <dir> pull`.) Alternatively skip this step and let the installer clone: `./scripts/install.sh --repo https://github.com/Sachita007/wa-mcp --yes`.
 
 ## Step 3: run the installer
 
