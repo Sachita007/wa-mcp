@@ -17,11 +17,11 @@ Commands:
   (none)                 Start the server; show a QR code to link WhatsApp on first run
   serve                  Run the daemon (HTTP server at /mcp + setup page + WhatsApp)
   stdio                  MCP over stdio (bridges to a running daemon, else runs standalone)
-  status                 Show connection state
+  status [--json]        Show connection state (--json: machine-readable)
   pair <phone>           Link with a pairing code instead of a QR (phone with country code)
   logout                 Unlink this device from WhatsApp
   config [client]        Print MCP config for: claude-code, claude-desktop, codex, cursor
-  service install        Start automatically at login (systemd user unit / LaunchAgent / Task Scheduler)
+  service install        Start automatically at login (systemd user unit / LaunchAgent / Windows Startup folder)
   service uninstall|status
   version | help
 
@@ -69,7 +69,7 @@ async function main() {
 		case 'status':
 			return runStatus(host, port, f)
 		case 'pair':
-			return runPair(parsed.positionals[0])
+			return runPair(parsed.positionals[0], host, port, f)
 		case 'logout':
 			return runLogout(host, port, f)
 		case 'config':
@@ -271,6 +271,7 @@ async function runBridge(host: string, port: number, f: GlobalFlags) {
 async function runStatus(host: string, port: number, f: GlobalFlags) {
 	ensureDirs()
 	const found = await findDaemon(host, port, f)
+	if (f.json) return runStatusJson(host, port, f, found)
 	if (found) {
 		try {
 			const r = await fetch(`${baseUrl(found.host, found.port)}/api/status`, { headers: authHeaders(f), signal: AbortSignal.timeout(3000) })
@@ -310,10 +311,77 @@ async function runStatus(host: string, port: number, f: GlobalFlags) {
 	out('Start it with `wa-mcp` (or `wa-mcp service install` for autostart).')
 }
 
+async function runStatusJson(host: string, port: number, f: GlobalFlags, found: { health: HealthInfo; host: string; port: number } | null) {
+	const result = {
+		running: !!found,
+		linked: false,
+		state: found ? found.health.state : 'stopped',
+		me: null as { name: string | null; number: string | null } | null,
+		setup_url: `${baseUrl(found?.host ?? host, found?.port ?? port)}/`,
+		mcp_url: `${baseUrl(found?.host ?? host, found?.port ?? port)}/mcp`,
+		data_dir: paths().dataDir,
+		codex: { available: false, logged_in: false },
+	}
+	if (found) {
+		try {
+			const r = await fetch(`${baseUrl(found.host, found.port)}/api/status`, { headers: authHeaders(f), signal: AbortSignal.timeout(3000) })
+			if (r.ok) {
+				const s = (await r.json()) as {
+					connection: { state: string; me: { name: string | null; phone: string | null } | null }
+					codex: { available: boolean; logged_in: boolean | null } | null
+					mcp_url?: string
+				}
+				result.state = s.connection.state
+				if (s.connection.me) result.me = { name: s.connection.me.name, number: s.connection.me.phone ? `+${s.connection.me.phone}` : null }
+				if (s.codex) result.codex = { available: !!s.codex.available, logged_in: !!s.codex.logged_in }
+				if (s.mcp_url) result.mcp_url = s.mcp_url
+			}
+		} catch {}
+	}
+	try {
+		const { isLinked } = await import('./app.ts')
+		result.linked = isLinked()
+	} catch {}
+	if (result.state === 'open') result.linked = true
+	if (!result.me && existsSync(paths().db)) {
+		try {
+			const { openDb, closeDb } = await import('./db/index.ts')
+			const { getInternal } = await import('./settings.ts')
+			openDb()
+			const me = getInternal<{ name: string | null; phone: string | null } | null>('me', null)
+			closeDb()
+			if (me) result.me = { name: me.name, number: me.phone ? `+${me.phone}` : null }
+		} catch {}
+	}
+	out(JSON.stringify(result, null, 2))
+}
+
 // ---------- pair / logout ----------
-async function runPair(phone?: string) {
+const PAIR_HINT = 'On your phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead.'
+
+async function runPair(phone: string | undefined, host: string, port: number, f: GlobalFlags) {
 	if (!phone) die('Usage: wa-mcp pair <phone with country code>, e.g. wa-mcp pair 919876543210', 2)
 	const dirs = ensureDirs()
+	// A running daemon (e.g. the autostart service) owns the session: ask it for the code.
+	const found = await findDaemon(host, port, f)
+	if (found) {
+		const base = baseUrl(found.host, found.port)
+		const r = await fetch(`${base}/api/pair`, { method: 'POST', headers: { ...authHeaders(f), 'content-type': 'application/json' }, body: JSON.stringify({ phone }) })
+		const body = (await r.json().catch(() => ({}))) as { code?: string; error?: string }
+		if (!r.ok || !body.code) die(`Could not get a pairing code: ${body.error ?? `HTTP ${r.status}`}`)
+		out(`\nPairing code: ${body.code}\n\n${PAIR_HINT}\nWaiting for you to enter it (up to 3 minutes)...`)
+		for (let i = 0; i < 90; i++) {
+			await new Promise(res => setTimeout(res, 2000))
+			const st = (await fetch(`${base}/api/status`, { headers: authHeaders(f) })
+				.then(x => x.json())
+				.catch(() => null)) as { linked?: boolean; connection?: { state?: string } } | null
+			if (st?.connection?.state === 'open') {
+				out('Linked!')
+				process.exit(0)
+			}
+		}
+		die('Timed out waiting for pairing. Run the command again for a new code.')
+	}
 	const held = acquireLock(dirs.dataDir, { port: null, mode: 'cli' })
 	if (held) die(`wa-mcp is already running (pid ${held.pid}). Open its setup page instead${held.port ? ` (http://127.0.0.1:${held.port}/)` : ''}.`)
 	const { startApp, stopApp, setAppMode, isLinked } = await import('./app.ts')
@@ -332,7 +400,7 @@ async function runPair(phone?: string) {
 	await wa.start({ pairingPhone: phone })
 	try {
 		const code = await wa.requestPairingCode(phone)
-		out(`\nPairing code: ${code}\n\nOn your phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead.\nWaiting for you to enter it (up to 3 minutes)...`)
+		out(`\nPairing code: ${code}\n\n${PAIR_HINT}\nWaiting for you to enter it (up to 3 minutes)...`)
 		const ok = await Promise.race([finished, new Promise<boolean>(r => setTimeout(() => r(false), 180_000))])
 		if (ok) {
 			out('Linked! Giving WhatsApp a few seconds to finish syncing...')
@@ -401,7 +469,7 @@ async function runService(sub: string | undefined, f: GlobalFlags) {
 		if (sub === 'install') {
 			const dataDir = ensureDirs().dataDir
 			const argv = buildServiceArgv(selfCommand(), dataDir, { port: f.port, host: f.host })
-			out(await serviceInstall({ argv, dataDir }))
+			out(await serviceInstall({ argv, dataDir, path: process.env.PATH }))
 		} else if (sub === 'uninstall') out(await serviceUninstall())
 		else if (sub === 'status') out(await serviceStatus())
 		else die('Usage: wa-mcp service install|uninstall|status', 2)
