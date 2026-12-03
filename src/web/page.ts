@@ -1,4 +1,4 @@
-/** Self-contained setup page (no external assets). NOTE: no backticks or dollar-brace sequences inside the script. */
+/** Self-contained setup page. __LOGIN_ENABLED__ is replaced with true/false when served. (no external assets). NOTE: no backticks or dollar-brace sequences inside the script. */
 export const SETUP_PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -14,6 +14,9 @@ main{max-width:860px;margin:0 auto;padding:20px 16px 60px}
 h1{font-size:22px;margin:8px 0 2px;display:flex;align-items:center;gap:10px}
 h2{font-size:15px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
 .sub{color:var(--mut);margin:0 0 18px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.field{display:flex;gap:8px;align-items:center;margin:6px 0 12px}.field input{flex:1;font:13px ui-monospace,Menlo,Consolas,monospace}
+.lbl{font-size:13px;font-weight:600;color:var(--mut)}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;margin-bottom:14px}
 .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--code);color:var(--mut)}
@@ -43,7 +46,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
 </head>
 <body>
 <main>
-<h1>wa-mcp <span id="ver" class="pill"></span></h1>
+<div class="top"><h1>wa-mcp <span id="ver" class="pill"></span></h1><button id="signout" class="sec hide">Sign out</button></div>
 <p class="sub">WhatsApp MCP server &mdash; link your account, then connect your AI client.</p>
 
 <div id="auth" class="card hide">
@@ -70,6 +73,15 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
     </div>
   </div>
   <div id="logoutbox" class="hide" style="margin-top:12px"><button id="logout" class="danger">Log out &amp; unlink</button></div>
+</div>
+
+<div class="card" id="access">
+  <h2>MCP link</h2>
+  <div class="lbl">Server URL</div>
+  <div class="field"><input id="mcpurl" readonly><button id="mcpurlcopy" class="sec">Copy</button></div>
+  <div class="lbl">Access token <span class="mut" style="font-weight:400">(send as <code>Authorization: Bearer &lt;token&gt;</code>)</span></div>
+  <div class="field"><input id="mcptok" type="password" readonly><button id="mcptokshow" class="sec">Show</button><button id="mcptokcopy" class="sec">Copy</button></div>
+  <div class="row"><button id="mcprotate" class="sec">Generate new token</button><span id="mcpfixed" class="mut hide">Token is set by WA_MCP_TOKEN on the server.</span></div>
 </div>
 
 <div class="card">
@@ -118,7 +130,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
 (function(){
 var $=function(i){return document.getElementById(i)};
 var token=''; try{token=localStorage.getItem('wa_mcp_token')||''}catch(e){}
-var lastQr='', snipsLoaded=false;
+var lastQr='', snipsLoaded=false, LOGIN=__LOGIN_ENABLED__, remote=false;
 function toast(t){var e=$('toast');e.textContent=t;e.className='on';setTimeout(function(){e.className=''},1800)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function api(path,opts){
@@ -126,7 +138,7 @@ function api(path,opts){
   if(token)opts.headers['Authorization']='Bearer '+token;
   if(opts.body&&typeof opts.body!=='string'){opts.body=JSON.stringify(opts.body);opts.headers['Content-Type']='application/json'}
   return fetch(path,opts).then(function(r){
-    if(r.status===401){$('auth').className='card';throw new Error('unauthorized')}
+    if(r.status===401){if(LOGIN){location.reload()}else{$('auth').className='card'}throw new Error('unauthorized')}
     $('auth').className='card hide';
     return r;
   });
@@ -136,6 +148,7 @@ var CLS={open:'ok',qr:'warn',pairing:'warn',connecting:'warn',idle:'',closed:'er
 var TXT={open:'Connected',qr:'Waiting for scan',pairing:'Enter pairing code',connecting:'Connecting',idle:'Starting',closed:'Disconnected',logged_out:'Not linked'};
 function render(s){
   $('ver').textContent='v'+s.version;
+  if(s.remote!==remote){remote=!!s.remote;show('cxbrow',!remote)}
   var c=s.connection,st=c.state;
   $('state').textContent=TXT[st]||st;$('state').className='pill '+(CLS[st]||'');
   $('me').textContent=c.me?('as '+(c.me.name||'')+(c.me.phone?' (+'+c.me.phone+')':'')):'';
@@ -237,7 +250,7 @@ var TITLES=[['claude_code_http','Claude Code (HTTP)'],['claude_code_stdio','Clau
 function loadSnips(){
   json('/api/config-snippets').then(function(s){
     var box=$('snips');box.innerHTML='';snipsLoaded=true;
-    TITLES.forEach(function(t){
+    TITLES.filter(function(t){return !s.remote||/http|cursor/.test(t[0])}).forEach(function(t){
       var d=document.createElement('div');d.className='snip';
       d.innerHTML='<div class="h"><span>'+t[1]+'</span><button class="sec">Copy</button></div><pre></pre>';
       d.querySelector('pre').textContent=s.snippets[t[0]];
@@ -277,7 +290,64 @@ $('logout').onclick=function(){
   json('/api/logout',{method:'POST'}).then(function(){toast('Logged out')}).catch(function(e){toast(e.message)});
 };
 $('tokbtn').onclick=function(){token=$('tok').value.trim();try{localStorage.setItem('wa_mcp_token',token)}catch(e){}snipsLoaded=false;loadSnips();loadHooks()};
-poll();loadSnips();loadHooks();loadAi(false);setInterval(loadHooks,10000);
+function renderAccess(a){
+  $('mcpurl').value=a.mcp_url;$('mcptok').value=a.token||'';
+  $('mcpurlcopy').onclick=function(){copyBtn($('mcpurl').value)()};
+  $('mcptokcopy').onclick=function(){copyBtn($('mcptok').value)()};
+  show('mcprotate',!a.token_fixed);show('mcpfixed',!!a.token_fixed);
+}
+function loadAccess(){json('/api/access').then(renderAccess).catch(function(){})}
+$('mcptokshow').onclick=function(){var t=$('mcptok');var hidden=t.type==='password';t.type=hidden?'text':'password';$('mcptokshow').textContent=hidden?'Hide':'Show'};
+$('mcprotate').onclick=function(){
+  if(!confirm('Generate a new access token? Every AI client using the old one stops working until you update it.'))return;
+  json('/api/access/rotate',{method:'POST'}).then(function(a){renderAccess(a);snipsLoaded=false;loadSnips();toast('New token ready')}).catch(function(e){toast(e.message)});
+};
+if(LOGIN){show('signout',true);$('signout').onclick=function(){fetch('/logout',{method:'POST'}).then(function(){location.reload()})}}
+poll();loadSnips();loadHooks();loadAi(false);loadAccess();setInterval(loadHooks,10000);
+})();
+</script>
+</body>
+</html>`
+
+
+/** Sign-in page shown instead of the setup page when page login is enabled and there is no session. */
+export const LOGIN_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wa-mcp sign in</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14181f;--mut:#667085;--bd:#e3e6ec;--acc:#12a150;--accfg:#fff;--err:#c0262d}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--fg:#e8ebf0;--mut:#8b94a3;--bd:#262c36;--acc:#2bc46d;--accfg:#06210f;--err:#ff6b70}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px}
+form{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:24px;width:100%;max-width:360px}
+h1{font-size:20px;margin:0 0 4px}p{color:var(--mut);margin:0 0 18px;font-size:14px}
+input{width:100%;font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:9px;padding:10px 12px;margin-bottom:12px}
+button{width:100%;font:inherit;background:var(--acc);color:var(--accfg);border:0;border-radius:9px;padding:10px 14px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+#err{color:var(--err);font-size:14px;min-height:21px;margin-top:10px}
+</style>
+</head>
+<body>
+<form id="f">
+<h1>wa-mcp</h1>
+<p>Sign in to manage this WhatsApp MCP server.</p>
+<input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus required>
+<button id="go" type="submit">Sign in</button>
+<div id="err" role="alert"></div>
+</form>
+<script>
+(function(){
+var f=document.getElementById('f'),pw=document.getElementById('pw'),go=document.getElementById('go'),err=document.getElementById('err');
+f.onsubmit=function(e){
+  e.preventDefault();go.disabled=true;err.textContent='';
+  fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw.value})})
+    .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Sign in failed');location.reload()})})
+    .catch(function(x){err.textContent=x.message;pw.select()})
+    .then(function(){go.disabled=false});
+};
 })();
 </script>
 </body>

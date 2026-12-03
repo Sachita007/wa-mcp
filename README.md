@@ -152,6 +152,43 @@ Re-running the installer is safe: it stops the old instance, replaces the binary
 ```
 Windows: `.\scripts\install.ps1 -Uninstall [-Purge]`. To also unlink on the phone side, run `wa-mcp logout` first (or remove the device in WhatsApp > Linked devices).
 
+## Run on a server (Docker)
+
+For a VPS reachable from the internet: run the container on loopback, put nginx (or any TLS proxy) in front,
+and turn on the setup-page login.
+
+```sh
+docker build -t wa-mcp:local .
+mkdir -p deploy/secrets
+docker run --rm -i wa-mcp:local hash-password > deploy/secrets/password_hash   # type the password, Enter, Ctrl-D
+chmod 600 deploy/secrets/password_hash && sudo chown 1000:1000 deploy/secrets/password_hash   # container user is uid 1000
+
+docker run -d --name wa-mcp --restart unless-stopped --init \
+  -p 127.0.0.1:7777:7777 \
+  -e WA_MCP_PUBLIC_URL=https://wa.example.com \
+  -e WA_MCP_TRUST_PROXY=1 \
+  -e WA_MCP_PASSWORD_HASH_FILE=/run/secrets/password_hash \
+  -v "$PWD/deploy/secrets/password_hash:/run/secrets/password_hash:ro" \
+  -v wa-mcp-data:/data -v wa-mcp-codex:/home/node/.codex \
+  wa-mcp:local
+```
+
+Or use `deploy/compose.yaml`. Then add `deploy/nginx.conf` as an nginx site and run `certbot --nginx -d wa.example.com`.
+
+- Open `https://wa.example.com`, sign in, scan the QR, and sign in to ChatGPT with the device code.
+- The **MCP link** card shows `https://wa.example.com/mcp` and the access token (send as `Authorization: Bearer <token>`).
+  "Generate new token" replaces it; update your clients afterwards.
+- Volumes: `wa-mcp-data` holds the WhatsApp session and history, `wa-mcp-codex` the Codex sign-in. Back them up.
+- Run one container per WhatsApp session.
+
+| Variable | Purpose |
+|---|---|
+| `WA_MCP_PASSWORD_HASH` / `WA_MCP_PASSWORD_HASH_FILE` | Enables the page login (argon2id hash from `wa-mcp hash-password`) |
+| `WA_MCP_PUBLIC_URL` | Public base URL: used for the MCP link and the Secure cookie |
+| `WA_MCP_TRUST_PROXY=1` | Use the proxy's `X-Real-IP` for login rate limiting (5 failures / 15 min per IP, 30 overall) |
+
+Signing out of the page ends every session.
+
 ## Start on boot
 
 `wa-mcp service install` (run by the installer unless you pass `--no-service`) registers the daemon `wa-mcp serve --no-open` with your OS. The service carries the installer's `PATH`, so `codex` is found.

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 
 export interface LockInfo {
@@ -6,6 +7,8 @@ export interface LockInfo {
 	port: number | null
 	mode: 'daemon' | 'stdio' | 'cli'
 	started_at: number
+	/** hostname of the writer. A pid only means something on the same host (each container has its own). */
+	host?: string
 }
 
 export function lockPath(dataDir: string): string {
@@ -26,15 +29,20 @@ export function parseLock(text: string): LockInfo | null {
 	try {
 		const j = JSON.parse(text) as Partial<LockInfo>
 		if (typeof j.pid !== 'number') return null
-		return { pid: j.pid, port: typeof j.port === 'number' ? j.port : null, mode: (j.mode as LockInfo['mode']) ?? 'daemon', started_at: j.started_at ?? 0 }
+		return { pid: j.pid, port: typeof j.port === 'number' ? j.port : null, mode: (j.mode as LockInfo['mode']) ?? 'daemon', started_at: j.started_at ?? 0, ...(typeof j.host === 'string' ? { host: j.host } : {}) }
 	} catch {
 		return null
 	}
 }
 
-/** A lock is stale when unreadable or its pid is dead (or is us). */
-export function isStale(info: LockInfo | null, alive: (pid: number) => boolean = pidAlive, selfPid = process.pid): boolean {
+/**
+ * A lock is stale when unreadable, its pid is dead (or is us), or it was written on another host.
+ * The host check matters in Docker: a lock left in the data volume by a killed container names a pid
+ * from that container's namespace, which may be a live, unrelated process in the new one.
+ */
+export function isStale(info: LockInfo | null, alive: (pid: number) => boolean = pidAlive, selfPid = process.pid, selfHost = hostname()): boolean {
 	if (!info) return true
+	if (info.host && info.host !== selfHost) return true
 	if (info.pid === selfPid) return true
 	return !alive(info.pid)
 }
@@ -59,7 +67,7 @@ export function liveLock(dataDir: string): LockInfo | null {
 export function acquireLock(dataDir: string, mine: Omit<LockInfo, 'pid' | 'started_at'>): LockInfo | null {
 	const held = liveLock(dataDir)
 	if (held) return held
-	writeFileSync(lockPath(dataDir), JSON.stringify({ pid: process.pid, started_at: Date.now(), ...mine }))
+	writeFileSync(lockPath(dataDir), JSON.stringify({ pid: process.pid, started_at: Date.now(), host: hostname(), ...mine }))
 	return null
 }
 

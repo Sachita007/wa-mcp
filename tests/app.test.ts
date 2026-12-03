@@ -101,6 +101,8 @@ test('lock file stale detection', () => {
 	expect(isStale(null)).toBe(true)
 	expect(isStale({ pid: 999, port: 1, mode: 'daemon', started_at: 0 }, () => false)).toBe(true)
 	expect(isStale({ pid: 999, port: 1, mode: 'daemon', started_at: 0 }, () => true, 1)).toBe(false)
+	expect(isStale({ pid: 999, port: 1, mode: 'daemon', started_at: 0, host: 'h1' }, () => true, 1, 'h1')).toBe(false)
+	expect(isStale({ pid: 999, port: 1, mode: 'daemon', started_at: 0, host: 'old-container' }, () => true, 1, 'h1')).toBe(true)
 	expect(parseLock('garbage')).toBeNull()
 	expect(parseLock('{"pid":5,"port":7777,"mode":"daemon"}')?.port).toBe(7777)
 	// stale lock (dead pid) is replaced; live foreign pid (parent) blocks

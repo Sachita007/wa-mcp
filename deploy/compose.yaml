@@ -1,0 +1,27 @@
+# docker compose -f deploy/compose.yaml up -d --build
+# Before the first start:
+#   mkdir -p deploy/secrets
+#   wa-mcp hash-password > deploy/secrets/password_hash   (or: docker run --rm -i wa-mcp:local hash-password)
+#   chmod 600 deploy/secrets/password_hash && chown 1000:1000 deploy/secrets/password_hash   (container runs as uid 1000)
+#   set WA_MCP_PUBLIC_URL below (or in deploy/.env)
+services:
+  wa-mcp:
+    build: ..
+    image: wa-mcp:local
+    container_name: wa-mcp
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:7777:7777" # put a TLS reverse proxy in front; see deploy/nginx.conf
+    environment:
+      WA_MCP_PUBLIC_URL: ${WA_MCP_PUBLIC_URL:?set WA_MCP_PUBLIC_URL, e.g. https://wa.example.com}
+      WA_MCP_TRUST_PROXY: "1"
+      WA_MCP_PASSWORD_HASH_FILE: /run/secrets/password_hash
+      TZ: ${TZ:-UTC}
+    volumes:
+      - wa-mcp-data:/data
+      - wa-mcp-codex:/home/node/.codex
+      - ./secrets/password_hash:/run/secrets/password_hash:ro
+volumes:
+  wa-mcp-data:
+  wa-mcp-codex:

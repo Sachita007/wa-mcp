@@ -25,6 +25,7 @@ Commands:
   service install        Start automatically at login (systemd user unit / LaunchAgent / Windows Startup folder)
                          (also remembers --data-dir/--port/--host for later commands)
   service uninstall [--forget]|status
+  hash-password          Read a password from stdin, print its hash for WA_MCP_PASSWORD_HASH (setup-page login)
   version | help
 
 Options:
@@ -34,6 +35,11 @@ Options:
   --no-open              Do not open the browser
   --token <t>            Access token (default: generated; required when not bound to loopback)
   --show-token           With 'config': print the access token
+
+Server environment (reverse proxy / Docker):
+  WA_MCP_PASSWORD_HASH[_FILE]  Enable the setup-page login (hash from \`wa-mcp hash-password\`)
+  WA_MCP_PUBLIC_URL            Public base URL, e.g. https://wa.example.com (MCP link + Secure cookie)
+  WA_MCP_TRUST_PROXY=1         Use X-Real-IP from the proxy for login rate limiting
 `
 
 const out = (s: string) => process.stdout.write(s.endsWith('\n') ? s : s + '\n')
@@ -84,6 +90,8 @@ async function main() {
 			return runConfig(parsed.positionals[0], host, port, f)
 		case 'service':
 			return runService(parsed.positionals[0], f)
+		case 'hash-password':
+			return runHashPassword()
 		default:
 			die(`Unknown command: ${cmd}\n\n${HELP}`, 2)
 	}
@@ -477,6 +485,16 @@ async function runConfig(client: string | undefined, host: string, port: number,
 	if (need) out(`# Access token required (sent as "Authorization: Bearer <token>"); included above. Show with --show-token.`)
 	if (f.showToken) out(`Access token: ${token}`)
 	else if (!need) out(`# Loopback only: no token needed. (token for remote use: wa-mcp config --show-token)`)
+}
+
+// ---------- hash-password ----------
+async function runHashPassword() {
+	if (process.stdin.isTTY) err('Type the password, then press Enter (it will be visible; pipe it in to avoid that):')
+	const text = await new Response(Bun.stdin.stream()).text()
+	const password = text.replace(/\r?\n$/, '')
+	if (password.length < 8) die('Use a password of at least 8 characters.', 2)
+	const { hashPassword } = await import('./web/auth.ts')
+	out(await hashPassword(password))
 }
 
 // ---------- service ----------
