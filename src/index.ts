@@ -492,7 +492,7 @@ async function runHashPassword() {
 	if (process.stdin.isTTY) err('Type the password, then press Enter (it will be visible; pipe it in to avoid that):')
 	const text = await new Response(Bun.stdin.stream()).text()
 	const password = text.replace(/\r?\n$/, '')
-	if (password.length < 12) die('Use a password of at least 12 characters.', 2)
+	if (password.length < 8) die('Use a password of at least 8 characters.', 2)
 	const { hashPassword } = await import('./web/auth.ts')
 	out(await hashPassword(password))
 }
