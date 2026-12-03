@@ -84,3 +84,25 @@ export const APP_NAME = 'wa-mcp'
 export const APP_VERSION = '0.1.0'
 export const DEFAULT_PORT = Number(process.env.WA_MCP_PORT || installDefaults.port || 7777)
 export const DEFAULT_HOST = process.env.WA_MCP_HOST || installDefaults.host || '127.0.0.1'
+
+/**
+ * Public base URL when wa-mcp runs behind a reverse proxy (e.g. https://wamcp.example.com).
+ * Used for the MCP link shown to users and for the Secure cookie flag. null = local use.
+ */
+export function publicUrl(env: Record<string, string | undefined> = process.env): string | null {
+	const raw = env.WA_MCP_PUBLIC_URL?.trim()
+	if (!raw) return null
+	let u: URL
+	try {
+		u = new URL(raw)
+	} catch {
+		throw new Error(`WA_MCP_PUBLIC_URL is not a valid URL: ${raw}`)
+	}
+	if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error(`WA_MCP_PUBLIC_URL must be http(s): ${raw}`)
+	return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`
+}
+
+/** Trust X-Real-IP / X-Forwarded-For from the reverse proxy (only set this behind one). */
+export function trustProxy(env: Record<string, string | undefined> = process.env): boolean {
+	return env.WA_MCP_TRUST_PROXY === '1'
+}

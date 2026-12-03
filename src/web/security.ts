@@ -55,12 +55,19 @@ export function checkBearer(authHeader: string | null | undefined, token: string
 
 export type Gate = { ok: true } | { ok: false; status: number; message: string }
 
-/** Full request gate: Host check, Origin check on unsafe methods, bearer token for /mcp and /api/*. */
-export function gateRequest(input: { method: string; path: string; host: string | null; origin: string | null; auth: string | null; boundHost: string; token: string | null; requireToken: boolean }): Gate {
+/**
+ * Full request gate: Host check, Origin check on unsafe methods, then auth.
+ * /mcp needs the bearer token. /api/* accepts the bearer token or a logged-in page session; when page login is
+ * enabled /api/* always needs one of them, even on loopback.
+ */
+export function gateRequest(input: { method: string; path: string; host: string | null; origin: string | null; auth: string | null; boundHost: string; token: string | null; requireToken: boolean; session?: boolean; loginEnabled?: boolean }): Gate {
 	if (!hostAllowed(input.host, input.boundHost)) return { ok: false, status: 403, message: 'Forbidden: unexpected Host header' }
 	const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(input.method.toUpperCase())
 	if (unsafe && !originAllowed(input.origin, input.host)) return { ok: false, status: 403, message: 'Forbidden: cross-origin request' }
-	const protectedPath = input.path === '/mcp' || input.path.startsWith('/mcp/') || input.path.startsWith('/api/')
-	if (protectedPath && input.requireToken && !(input.token && checkBearer(input.auth, input.token))) return { ok: false, status: 401, message: 'Unauthorized: missing or invalid access token' }
+	const bearer = !!input.token && checkBearer(input.auth, input.token)
+	const isMcp = input.path === '/mcp' || input.path.startsWith('/mcp/')
+	if (isMcp && input.requireToken && !bearer) return { ok: false, status: 401, message: 'Unauthorized: missing or invalid access token' }
+	const isApi = input.path.startsWith('/api/')
+	if (isApi && (input.requireToken || input.loginEnabled) && !bearer && !input.session) return { ok: false, status: 401, message: 'Unauthorized: sign in or send the access token' }
 	return { ok: true }
 }
